@@ -183,6 +183,63 @@ class LiveSearchTests(unittest.TestCase):
         search.return_value = []
         self.assertIn("no usable visual matches", self.node.process_search(*args)[0])
 
+    @patch.object(agent.SearchTool, "search_lens", side_effect=RuntimeError("test stop"))
+    @patch.object(agent.SearchTool, "search_serpapi")
+    @patch.object(agent.LLMClient, "chat_completion")
+    def test_model_credentials_checked_before_upload(self, chat, search, lens):
+        settings = {"mode": "TI2T", "search_backend": agent.LENS}
+        for provider in ("OpenAI", "Anthropic (Claude)"):
+            config = dict(self.config, provider=provider, api_key=" ")
+            answer = self.node.process_search("test", config, settings, torch.zeros(1, 3, 3, 3))
+            self.assertEqual(answer, ("Error: API Key is missing.", "", ""))
+        lens.assert_not_called()
+        search.assert_not_called()
+        chat.assert_not_called()
+        for provider in (loader.OLLAMA, "Custom"):
+            config = dict(self.config, provider=provider, api_key="")
+            answer = self.node.process_search("test", config, settings, torch.zeros(1, 3, 3, 3))
+            self.assertIn("test stop", answer[0])
+        self.assertEqual(lens.call_count, 2)
+
+    @patch.object(agent.requests.Session, "post")
+    def test_anthropic_payload(self, post):
+        post.return_value = response({"content": [{"type": "text", "text": "OK"}]})
+        config = dict(self.config, provider="Anthropic (Claude)", api_key="test",
+                      base_url="https://api.anthropic.com/v1", temperature=0.25)
+        for model, temp in (("claude-sonnet-4-5", 0.25), ("claude-opus-4-1-20250805", 0.25),
+                            ("claude-haiku-4-5", 0.25), ("claude-sonnet-4-6", 0.25),
+                            ("claude-opus-4-7", None), ("claude-mythos-preview", None)):
+            messages = self.node._messages("Role", "Question", ["encoded"])
+            self.assertEqual(agent.LLMClient.chat_completion(dict(config, model=model), messages), "OK")
+            payload = post.call_args.kwargs["json"]
+            self.assertEqual(payload["system"], "Role")
+            self.assertEqual(payload.get("temperature"), temp)
+            self.assertEqual(payload["messages"][0]["content"][1]["source"]["data"], "encoded")
+            self.assertEqual(post.call_args.kwargs["headers"]["anthropic-version"], "2023-06-01")
+
+    @patch.object(agent.socket, "getaddrinfo")
+    def test_validated_fallback_without_new_dns_lookup(self, resolve):
+        resolve.return_value = [(0, 0, 0, "", (ip, 443)) for ip in
+                                ("2001:4860:4860::8888", "2001:4860:4860::8888", "8.8.8.8")]
+        with agent.requests.Session() as session:
+            success = object()
+            session.get = Mock(side_effect=[agent.requests.ConnectTimeout(), success])
+            result = agent.SearchTool._get_page(session, "https://example.org/tree", 10, None)
+            self.assertIs(result, success)
+            resolve.assert_called_once()
+            self.assertEqual([c.args[0] for c in session.get.call_args_list],
+                             ["https://[2001:4860:4860::8888]/tree", "https://8.8.8.8/tree"])
+            for call in session.get.call_args_list:
+                self.assertEqual(call.kwargs["headers"]["Host"], "example.org")
+                self.assertFalse(call.kwargs["allow_redirects"])
+            pool = session.get_adapter("https://8.8.8.8/").poolmanager.connection_pool_kw
+            self.assertEqual(pool["server_hostname"], "example.org")
+            self.assertEqual(pool["assert_hostname"], "example.org")
+            resolve.return_value.append((0, 0, 0, "", ("127.0.0.1", 443)))
+            with self.assertRaises(ValueError):
+                agent.SearchTool._get_page(session, "https://example.org/tree", 10, None)
+            self.assertEqual(session.get.call_count, 2)
+
     @patch.object(agent.requests.Session, "get")
     @patch.object(agent.socket, "getaddrinfo")
     def test_redirect(self, resolve, get):

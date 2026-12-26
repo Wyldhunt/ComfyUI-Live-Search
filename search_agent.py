@@ -247,18 +247,20 @@ class SearchTool:
             return ""
 
     @staticmethod
-    def _public_address(parts):
+    def _public_addresses(parts):
         addresses = socket.getaddrinfo(parts.hostname, parts.port, type=socket.SOCK_STREAM)
+        validated = {}
         for entry in addresses:
             address = ipaddress.ip_address(entry[4][0])
             if not address.is_global or address.is_multicast:
-                return None
-        return addresses[0][4][0] if addresses else None
+                return []
+            validated[str(address)] = None
+        return list(validated)
 
     @staticmethod
     def public_url(url):
         try:
-            return bool(SearchTool._public_address(_web_url(url)))
+            return bool(SearchTool._public_addresses(_web_url(url)))
         except (OSError, ValueError):
             return False
 
@@ -268,23 +270,35 @@ class SearchTool:
         # Resolve the same normalized hostname that requests would use.
         url = requests.Request("GET", url).prepare().url
         parts = _web_url(url)
-        address = SearchTool._public_address(parts)
-        if not address:
+        addresses = SearchTool._public_addresses(parts)
+        if not addresses:
             raise ValueError("Non-public web result")
         headers = {"User-Agent": USER_AGENT}
-        proxies = {"http": proxy, "https": proxy} if proxy else None
-        if not proxy:
-            # Avoid a second DNS lookup between validation and connection. With
-            # an explicit proxy, the operator's proxy controls final resolution.
-            headers["Host"] = parts.netloc
-            if parts.scheme == "https":
-                session.mount("https://", _PageHTTPSAdapter(parts.hostname))
+        if proxy:
+            # An explicit proxy controls final resolution.
+            return session.get(url, headers=headers, timeout=timeout,
+                               proxies={"http": proxy, "https": proxy}, stream=True, allow_redirects=False)
+
+        # Reuse only checked addresses. Share the connection budget across them.
+        headers["Host"] = parts.netloc
+        if parts.scheme == "https":
+            session.mount("https://", _PageHTTPSAdapter(parts.hostname))
+        deadline = time.monotonic() + timeout
+        for index, address in enumerate(addresses):
             target = f"[{address}]" if ":" in address else address
             if parts.port:
                 target += f":{parts.port}"
-            url = parts._replace(netloc=target).geturl()
-        return session.get(url, headers=headers, timeout=timeout, proxies=proxies,
-                           stream=True, allow_redirects=False)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                return session.get(parts._replace(netloc=target).geturl(), headers=headers,
+                                   timeout=(remaining / (len(addresses) - index), timeout),
+                                   stream=True, allow_redirects=False)
+            except requests.ConnectionError:
+                if index == len(addresses) - 1:
+                    raise
+        raise requests.ConnectTimeout("Page connection timed out")
 
     @staticmethod
     def fetch_url_content(url, timeout=10, proxy=None):
@@ -324,6 +338,13 @@ class SearchTool:
 
 class LLMClient:
     RESPONSES_MODEL_PREFIXES = ("gpt-5",)
+
+    @staticmethod
+    def configuration_error(config):
+        provider = config.get("provider", "")
+        if provider not in (OLLAMA, "Custom") and not (config.get("api_key") or "").strip():
+            return "Error: API Key is missing."
+        return ""
 
     @staticmethod
     def _should_use_responses_api(provider, model):
@@ -405,9 +426,9 @@ class LLMClient:
         proxy = model_config.get("proxy", None)
         provider = model_config.get("provider", "")
 
-        # Ollama (Local) typically doesn't require API key
-        if not api_key and provider not in (OLLAMA, "Custom"):
-            return "Error: API Key is missing."
+        error = LLMClient.configuration_error(model_config)
+        if error:
+            return error
 
         use_responses_api = LLMClient._should_use_responses_api(provider, model)
 
@@ -459,6 +480,10 @@ class LLMClient:
                     content = converted
                 blocks.append({**message, "content": content})
             payload = {"model": model, "max_tokens": max_tokens, "messages": blocks}
+            # With anthropic-version 2023-06-01, Claude models through 4.6
+            # accept temperature. Later versions reject non-default values.
+            if re.match(r"^claude-(?:[123]-|(?:sonnet|haiku|opus)-4(?:-[0-6])?(?:-\d{8})?$)", model):
+                payload["temperature"] = min(temperature, 1.0)
             if systems:
                 payload["system"] = "\n".join(systems)
         elif use_responses_api:
@@ -579,6 +604,10 @@ class LiveSearch_Agent:
         model = model_config.get("ti2t_model" if vision else "t2t_model")
         if not model or model in ("No VLM models available", "No T2T models available"):
             raise ValueError(f"Select a {mode} model in Live Search API Loader.")
+        # Fail locally before preparing images, uploading to Lens or spending credits.
+        error = LLMClient.configuration_error(model_config)
+        if error:
+            return error, "", ""
         ollama = model_config.get("provider") == OLLAMA
         images = []
         if image is not None and (ollama or vision):
