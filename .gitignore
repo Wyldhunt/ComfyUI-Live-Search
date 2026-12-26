@@ -9,6 +9,7 @@ venv/
 .specstory/
 .cursorindexingignore
 .cursor/
+.codex/
 
 # Temporary files
 fix_commits.sh
