@@ -1,282 +1,127 @@
-<div align="center">
+# ComfyUI Live Search
 
-# 🌐 Live Search - ComfyUI 实时联网搜索节点
+[English](README.md) · [原项目](https://github.com/Zone-Roam/ComfyUI-Live-Search) · [本分支的 GitHub 仓库](https://github.com/Wyldhunt/ComfyUI-Live-Search) · [Apache 2.0](LICENSE)
 
-**让你的 ComfyUI 接入互联网 | 搜索、抓取、总结一站式解决**
+在 ComfyUI 中提问、连接一批图片，或同时使用文字和图片。可以直接让本地 Ollama 模型回答，也可以联网查找资料，或先用第一张图片进行以图搜图。节点分别输出回答、来源链接和实际使用的搜索词。
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8%2B-green)](https://www.python.org/)
-[![LLM](https://img.shields.io/badge/LLM-8%2B_Providers-orange)](https://github.com/Zone-Roam/ComfyUI-Live-Search)
+## 关于本分支
 
-**🔥 热门场景**: 实时天气 · 新闻摘要 · 事实查询 · 产品评测 · 网页抓取 · GPS坐标转换
+[Zone-Roam](https://github.com/Zone-Roam) 创建了 [ComfyUI-Live-Search](https://github.com/Zone-Roam/ComfyUI-Live-Search)，并以 [Apache 2.0 许可证](LICENSE) 开源。感谢原作者设计了这套三节点工作流并与社区分享。
 
-**🤖 支持模型**: GPT-5.1 · DeepSeek-V3 · Gemini 3 Pro · Claude 4.5 · Qwen3 · Doubao · Llama 4 · Ollama
+本分支由 [Wyldhunt](https://github.com/Wyldhunt) 独立维护。改动包括 Ollama 原生对话、按能力筛选模型、批量图片输入、可选的 Google Lens 和 SerpApi 搜索，以及网页正文提取和来源标注方面的改进。这些改动已通过[拉取请求 #5](https://github.com/Zone-Roam/ComfyUI-Live-Search/pull/5) 提交给原项目。
 
-[中文文档](README_CN.md) | [English](README.md)
+[安装](#安装本分支) · [首次运行](#首次运行本地-ollama) · [数据流向](#数据会发往哪里) · [节点参考](#节点参考) · [常见问题](#常见问题与测试)
 
-</div>
+## 安装本分支
 
----
+请使用下方的 Git 地址获取本版本。ComfyUI Manager 中的版本可能不同。如果已经安装原版，请先备份配置。两个版本注册相同的节点名称，因此在 `custom_nodes` 中只启用其中一个。
 
-## 📖 为什么选择 Live Search?
+进入 ComfyUI 的 `custom_nodes` 目录，运行以下命令。
 
-**ComfyUI Live Search** 让你的工作流直接访问互联网！这是一个功能强大的**联网搜索节点**，支持：
-
-✅ **实时搜索**: DuckDuckGo 搜索引擎，稳定可靠  
-✅ **智能总结**: AI 自动阅读网页并提取关键信息  
-✅ **多模型支持**: GPT-5.1、DeepSeek-V3、Gemini 3 Pro、Claude 4.5、Qwen3 等 8+ LLM 提供商  
-✅ **模块化架构**: API 配置、搜索设置、执行逻辑分离，灵活复用  
-✅ **国内友好**: 完美支持国产大模型（通义千问/Qwen、豆包/Doubao、DeepSeek）
-
-**典型应用场景**:
-- 🌤️ 查询实时天气生成对应场景图
-- 📰 获取最新新闻并生成相关内容
-- 🔍 事实核查和信息验证
-- 🛍️ 产品信息查询和评测总结
-- 📍 GPS 坐标转地名（如 "40.00023, 116.27808" → "北京海淀区"）
-- 💬 纯 LLM 对话（关闭联网搜索，直接 AI 对话）
-- 🌐 任何需要联网信息的创意工作流
-
-## 🏗️ 新版架构设计
-
-**参考 [comfyui_LLM_party](https://github.com/heshengtao/comfyui_LLM_party) 的优秀设计**，我们采用了**模块化分层架构**：
-
-### 📊 节点组合
-
-```
-🔑 API Loader → ⚙️ Settings → 🌐 Search Agent → 输出结果
-```
-
-| 节点 | 功能 | 输出 |
-|------|------|------|
-| **🔑 Live Search API Loader** | API 配置和模型选择 | MODEL_CONFIG |
-| **⚙️ Live Search Settings** | 搜索参数配置 | SEARCH_SETTINGS |
-| **🌐 Live Search Agent** | 主搜索逻辑 | answer, source_urls, optimized_prompt |
-
-### ✅ 新架构优势
-
-- **模块化设计**：配置与逻辑分离，更易维护
-- **可复用性**：一个 API Loader 可连接多个 Agent
-- **灵活性**：不同场景使用不同的 Settings 组合
-- **专业性**：符合大型项目的最佳实践
-
-### 🔄 向后兼容
-
-- 本包注册三个节点。已有三节点工作流默认直接使用 DuckDuckGo。
-
----
-
-## ✨ 核心特性
-
-- **🔍 DuckDuckGo 搜索引擎**  
-  默认免 API Key，也可选择通过 SerpApi 查询。
-  
-- **🧠 文本 + 视觉模型一网打尽**  
-  - **OpenAI**: GPT-5.x、GPT-4.1 系列、GPT-4o（已全面接入 TI2T）  
-  - **硅基流动**: DeepSeek、Qwen3/Qwen2.5 VL、GLM-4.5V、Qwen3-Omni……单一供应商覆盖 70+ VLM  
-  - **DeepSeek 官方/阿里/火山**、**Gemini (OpenAI-Format)**、**Anthropic Claude**、**Qwen (阿里云)**、**Grok**、**Doubao**、**Ollama 本地**  
-
-- **🖼️ 双模式管线（T2T & TI2T）**  
-  - **T2T**：文本搜索和总结，Ollama 也会收到已连接的图片。
-  - **TI2T**：文本 + 图片输入，走 Vision-Language 流程，可做图片反推、地标识别、截图理解  
-  - TI2T 支持 **双阶段搜索**（VLM 生成搜索词 → 搜索 → VLM 最终回答），包括支持视觉的 Ollama 模型。
-
-- **🌦️ 专业级工具链**  
-  - **Open-Meteo** 精准注入实时天气/时间（有坐标即可）  
-  - **geopy + Nominatim** 自动把经纬度反查城市名称  
-  - **Query Optimization (`optimize_query`)**：LLM 将自然语言提示转为高命中英文关键词，但回答仍按设定语言输出  
-  - 提示模型区分图像观察和网页证据，并按编号引用来源。
-
-- **🈚 输出语言可控**  
-  只保留 **中文 / English** 两种模式，系统 prompt 保证 LLM/VLM 双通道都严格遵守。
-
-- **🔐 云环境友好**  
-  建议在服务器端通过 `.env` 或 `api_config.json` 配置密钥。节点输入值可能保存在工作流和图片元数据中。
-
-## 🧠 T2T 与 TI2T 模式对比
-
-| 模式 | 输入 | 模型槽位 | 流程 | 典型场景 |
-|------|------|-----------|------|----------|
-| **T2T（Text → Text）** | Prompt，Ollama 可选图片 | `t2t_model` | DuckDuckGo 搜索 → 抓取可信站点 → 注入 Open-Meteo & geopy 信息 → LLM 总结 | 实时天气、新闻、事实核查、只想纯 LLM 聊天（可关搜索）。 |
-| **TI2T（Text+Image → Text）** | Prompt + ComfyUI IMAGE 张量 | `ti2t_model` | 图像编码 → VLM 生成搜索词 → 搜索 → VLM 最终回答（融合图像+搜索） | 图片反推、地标识别、截图理解、视觉 + 实时信息混合任务。 |
-
-**实现要点**
-- API Loader 提供 **独立的 `t2t_model` / `ti2t_model` 下拉菜单**，Agent 会根据 Settings.mode 自动选择。
-- Ollama 在每次调用时都会按顺序收到整批图片，包括 T2T 和关闭联网搜索时。连接图片后请确保当前模型支持视觉。其他提供商仍仅在 TI2T 中接收首张图片。
-- Ollama 的上下文由服务器设置。`max_tokens` 控制每次生成的输出上限。每次调用独立计算上下文，需为图片、提示词、网页内容、推理和回答留出空间。
-- 两种模式共用统一的 **`MODEL_CONFIG`** 输出，旧版工作流无需重建。
-
-#### OpenAI GPT-5.x 使用提示
-- GPT-5.1 家族需要具备 GPT-5 权限的 OpenAI 账号（Pro / Team / Enterprise 等）。若 API 返回 403/404，请先确认账号额度。
-- 选择 `gpt-5.*` 时会自动切换到 **Responses API**，无需更改 base_url，只需在 API Loader 中选择 `gpt-5.1`、`gpt-5.1-mini`、`gpt-5`、`gpt-5-mini` 或 `gpt-5-pro`。
-- 节点会自动把 `max_tokens` 映射为 `max_output_tokens`，界面设置保持不变。
-- TI2T（图文输入）已验证支持 `gpt-5.1`、`gpt-5.1-mini`、`gpt-5`、`gpt-5-mini`、`gpt-5-pro`，旧版 GPT-4 系列仍可兼容。
-
-## 🚀 安装说明
-
-### 方法一：通过 ComfyUI Manager 安装（推荐）
-
-1. 在 ComfyUI 中打开 **Manager** 面板
-2. 点击 **Install Custom Nodes**
-3. 搜索 `Live Search`
-4. 点击 **Install** 并重启 ComfyUI
-
-### 方法二：Git 克隆
-
-进入你的 ComfyUI `custom_nodes` 目录并运行：
-
-```bash
+```shell
 git clone https://github.com/Wyldhunt/ComfyUI-Live-Search.git
 cd ComfyUI-Live-Search
-
-# 如果使用 Portable 版本的 ComfyUI（推荐）
-..\..\..\python_embeded\python.exe -m pip install -r requirements.txt
-
-# 如果使用系统 Python 或虚拟环境
-pip install -r requirements.txt
 ```
 
-然后重启 ComfyUI。
+也可以下载[本分支的 ZIP 文件](https://github.com/Wyldhunt/ComfyUI-Live-Search/archive/refs/heads/main.zip)，解压到 `custom_nodes/ComfyUI-Live-Search`。进入包含 `requirements.txt` 的目录，按 ComfyUI 使用的 Python 环境选择下列**一条**命令。
 
-### 方法三：手动安装
+| 安装环境 | 安装依赖 |
+|---|---|
+| Windows 桌面版，`.venv` 在 ComfyUI 目录内 | `..\..\.venv\Scripts\python.exe -m pip install -r requirements.txt` |
+| Windows 便携版，`python_embeded` 与 ComfyUI 同级 | `..\..\..\python_embeded\python.exe -m pip install -r requirements.txt` |
+| 已激活 ComfyUI 虚拟环境 | `python -m pip install -r requirements.txt` |
 
-1. 下载本项目的 ZIP 压缩包
-2. 解压到 `ComfyUI/custom_nodes/ComfyUI-Live-Search`
-3. 参考方法二安装依赖
-4. 重启 ComfyUI
+安装或更新后请重启 ComfyUI 并刷新浏览器。
 
-## 🛠️ 使用指南
+## 首次运行本地 Ollama
 
-### 📸 截图展示
+1. 启动 Ollama，确保已安装对话模型。在画布中添加 **Live Search API Loader**、**Live Search Settings** 和 **Live Search Agent**。
+2. 在 **API Loader** 中选择 **Ollama (Local)**。使用默认本地服务时留空 `base_url` 和 `api_key`，然后在 `t2t_model` 中选择已安装的模型。
+3. 在 **Settings** 中选择 **T2T**、**中文** 和 **Web Search OFF**。将加载器的 `model_config` 及设置节点的 `search_settings` 分别连接到 Agent 的同名输入。
+4. 在 Agent 的 `prompt` 中输入问题，将 `answer` 连接到 **Preview Any** 并运行。先在关闭搜索的情况下确认模型可以回答。
+5. 切换到 **Web Search ON**，尝试直接使用 DuckDuckGo。可将 `source_urls` 和 `optimized_prompt` 分别连接到预览节点，查看来源和搜索词。
 
-| 截图 | 场景说明 |
-|------|----------|
-| ![TI2T 地标侦探](images/ScreenShot_2025-11-26_031749_809.png) | **TI2T + 联网**：上传埃菲尔铁塔照片，提示“这里是什么地方？告诉我这个地方现在的时间和天气”，VLM 生成 `current local time weather Eiffel Tower Paris France`，DuckDuckGo 获取权威站点并输出中文天气。 |
-| ![TI2T 卡通识别](images/ScreenShot_2025-11-26_023515_251.png) | **TI2T + 纯视觉**：上传皮卡丘图片，提问“这个东西是什么？”，在关闭 Web Search 的情况下由 VLM 直接描述颜色、特征、作品来源。 |
-| ![T2T 坐标天气](images/ScreenShot_2025-11-26_184426_283.png) | **T2T + 坐标查询**：纯文本输入“Please help me find the current time and weather for coordinates 40.000236...”，开启 Web Search 后抓取海淀区实时天气并输出中文摘要。 |
+### 数据会发往哪里
 
-> 建议根据需要切换 Settings（模式、语言、代理）与不同 Provider，快速复刻或录制自己的演示流程。
+| 设置 | 数据流向 |
+|---|---|
+| Web Search OFF | 仅访问所选模型服务。处理私密内容时，请使用本地服务和本地模型。 |
+| DuckDuckGo（默认） | 向 DuckDuckGo 发送文字搜索词，然后读取结果网页。无需 SerpApi 密钥。 |
+| SerpApi (DuckDuckGo Light) 或 SerpApi (DuckDuckGo) | 向 SerpApi 发送文字搜索词，然后读取自然搜索结果中的网页。 |
+| SerpApi (DuckDuckGo Images) | 向 SerpApi 发送关键词，查找包含匹配图片的网页。 |
+| SerpApi (Google Lens + DuckDuckGo Light) | **TI2T 会向 SerpApi 上传首张图片的副本供 Lens 搜索**，再将生成的搜索词发送给 Light。T2T 仅使用 Light。 |
 
----
+使用 SerpApi 搜索可能消耗账户额度。所选模型服务还会收到问题、适用的图片和用于回答的网页摘录。生成的搜索词可能透露照片中的细节。开启联网后，提示词中的坐标可能发送至 Nominatim，天气或时间查询可能发送至 Open-Meteo。请仅使用可信的搜索代理。Ollama 调用不经过搜索代理。
 
-### 模块化节点配置（推荐）⭐
+## 根据照片识别树种
 
-#### **🔑 Live Search API Loader**
+1. 在本节点的 `.env` 文件中设置 `SERPAPI_API_KEY` 并重启 ComfyUI。详见[配置](#配置)。
+2. 将 **Load Image** 连接到 Agent 的 `image` 输入，在 `ti2t_model` 中选择视觉模型。
+3. 选择 **TI2T**、**Web Search ON**、**SerpApi (Google Lens + DuckDuckGo Light)**，将结果数设为 3。
+4. 提问“照片中是什么树？哪些可见特征支持这一判断？”
 
-配置 LLM API 和模型参数。
+在彩虹桉照片的测试中，模型生成了搜索词 *Rainbow eucalyptus Eucalyptus deglupta multicolored bark identification*。Lens 匹配标题提供了树种线索，文字搜索找到介绍树皮特征的网页。视觉匹配只能提供线索，重要结论请核对原文。
 
-选择 **Ollama (Local)**，留空 `base_url` 使用本机服务。服务器通过 `/api/tags` 发现模型，
-通过 `/api/show` 查询能力。T2T 列出支持文本生成的模型，TI2T 还需支持视觉。
-纯嵌入模型不会出现在两个菜单中。点击刷新可重新发现模型，右键可手动输入标签。
-已保存的标签会保留。若当前模式与已知模型能力不兼容，节点会在搜索前提示错误。
-要更换发现服务，在 `.env` 中设置 `LIVE_SEARCH_OLLAMA_URL` 并重启 ComfyUI。
-工作流中的地址仅用于推理。兼容以 `/v1` 结尾的旧地址。搜索代理不用于 Ollama。
+**每次运行组合搜索可能消耗两次搜索额度**，重复运行也可能计费。节点会在必要时缩放首张图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，此组合流程也会生成搜索词。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
 
-| 参数 | 说明 |
-|------|------|
-| **provider** | 选择提供商：OpenAI、硅基流动、DeepSeek、Gemini、Anthropic、Qwen、Doubao、Ollama 等 |
-| **t2t_model** | 文本模型（T2T 模式使用） |
-| **ti2t_model** | 视觉模型（TI2T 模式使用，无可用模型时会显示占位提示） |
-| **api_key** | API密钥（可选，支持 .env） |
-| **base_url** | API地址（可选，默认使用标准地址） |
-| **temperature** | 温度参数 (0.0-2.0) |
-| **max_tokens** | 最大输出长度 |
-| **timeout** | 请求超时时间 |
+## 节点参考
 
-#### **⚙️ Live Search Settings**
+### Live Search API Loader
 
-配置搜索行为。
+- **Ollama** 通过 `/api/tags` 获取已安装模型，通过 [`/api/show`](https://docs.ollama.com/api-reference/show-model-details) 查询能力，通过 `/api/chat` 生成回答。点击 **Refresh Ollama models** 刷新，右键点击加载器可手动输入完整标签。
+- **T2T** 使用 `t2t_model`，列出支持文本生成的模型。**TI2T** 使用 `ti2t_model`，必须连接图片，列出同时支持文本生成和视觉的模型。纯嵌入模型不列入这两个菜单。
+- **两种模式下每次调用 Ollama 都会发送整批图片。** 在 T2T 中连接图片时，请选择支持视觉的文本模型。其他提供商在 TI2T 中只接收首张图片，在 T2T 中不接收图片。
+- **其他提供商** 包括 OpenAI、Anthropic、Gemini、DeepSeek、硅基流动、通义千问、豆包、Grok 及兼容 OpenAI 的自定义服务。OpenAI 适配器对 `gpt-5*` 模型使用 Responses API。
+- **生成参数** 包括 `temperature`、以秒为单位的 `timeout` 和每次调用的输出上限 `max_tokens`。Ollama 将 `max_tokens` 映射为 `num_predict`。上下文窗口由 Ollama 服务端设置，每次调用需为输入、图片、推理和输出留出空间。
 
-| 参数 | 说明 |
-|------|------|
-| **mode** | `T2T`（文本）或 `TI2T`（文本+图像）。TI2T 需连接 IMAGE 输入。 |
-| **enable_web_search** | 启用/禁用联网搜索（关闭 = 作为纯 LLM 使用） |
-| **num_results** | 搜索结果数量 (1-10) |
-| **output_language** | 输出语言：`中文` 或 `English` |
-| **optimize_query** | LLM 搜索词优化（更利于英文搜索结果召回） |
-| **proxy** | 代理地址（可选） |
-| **search_backend** | 默认直接使用 DuckDuckGo。也可选择 SerpApi 的 DuckDuckGo Light、常规、图片搜索或 Google Lens + DuckDuckGo Light。 |
+### Live Search Settings
 
-#### **🌐 Live Search Agent**
+| 输入 | 作用 |
+|---|---|
+| `mode` | 选择 T2T 或 TI2T 模型。 |
+| `enable_web_search` | 切换直接回答和联网搜索。 |
+| `search_backend` | 选择搜索服务。旧工作流默认直接使用 DuckDuckGo。 |
+| `num_results` | 每次搜索请求 1 到 10 条来源。组合搜索设为 3 时，两组最多共 6 条。 |
+| `output_language` | 回答使用中文或英文。 |
+| `optimize_query` | 生成英文搜索词。关闭时使用原始问题搜索，Lens 组合流程除外。 |
+| `proxy` | 用于搜索和访问网页的可选代理。 |
 
-主搜索节点，连接上述两个节点。
+### Live Search Agent
 
-| 输入 | 类型 | 说明 |
-|------|------|------|
-| **prompt** | STRING | 你的问题 |
-| **model_config** | MODEL_CONFIG | 来自 API Loader |
-| **search_settings** | SEARCH_SETTINGS | 来自 Settings |
-| （可选）**image** | IMAGE | 当 `mode = TI2T` 时必须连接，支持任何 ComfyUI 图像张量 |
-| （可选）**role** | STRING | 自定义系统提示，注入在默认规则前 |
+连接 `model_config` 和 `search_settings`。输入问题 `prompt`，可选接入图片批次 `image` 和自定义角色提示词 `role`。
 
-| 输出 | 说明 |
-|------|------|
-| **answer** | AI 生成的答案 |
-| **source_urls** | 引用来源链接 |
-| **optimized_prompt** | 优化后的搜索词 |
+| 输出 | 内容 |
+|---|---|
+| `answer` | 提示模型区分图像观察、带引用的网页信息和非常有把握的背景知识，并注明哪些知识未经本次搜索验证。 |
+| `source_urls` | 每行一个链接，顺序对应引用编号。网页提取失败时会使用可用的搜索摘要。 |
+| `optimized_prompt` | 实际文字搜索词。关闭联网时显示直接回答的状态。 |
 
----
+## 配置
 
-## 🔍 选择搜索服务
+本地 Ollama 和直接 DuckDuckGo 搜索可跳过此步。其他配置可参考[示例](.env.example)，在 `__init__.py` 旁创建 `.env`。仅填写所需的值并重启 ComfyUI。
 
-直接搜索遇到验证页面时可能没有结果，节点不会自动切换到付费服务。
-如需使用 SerpApi，请在节点的 `.env` 文件中设置 `SERPAPI_API_KEY`，重启 ComfyUI 并刷新页面，
-再在 Settings 中选择对应的 `search_backend`。每次搜索会将查询词发送给 SerpApi，可能消耗额度。
-Light 和常规搜索使用自然搜索结果，Images 根据文字关键词查找图片所在的网页，不会上传原图。
-网页提取失败时会使用可用的搜索摘要。图片搜索可从同一批结果中再尝试最多三个网页。
-模型可以补充非常有把握的背景知识，并须标明未经本次搜索验证。重要信息请对照原文核实。
-请仅使用可信代理。
+- `LIVE_SEARCH_OLLAMA_URL` 设置模型发现及默认推理的服务器地址，默认为 `http://127.0.0.1:11434`。单独更改工作流的 `base_url` 只影响推理。
+- `SERPAPI_API_KEY` 在服务端设置。加载器的 `api_key` 用于模型提供商。
+- 使用默认地址时，模型密钥按节点输入、环境变量、`.env`、[`api_config.json`](api_config_example.json) 的顺序读取。保存的密钥仅用于已配置的服务地址。避免在工作流或图片元数据中保存密钥。
 
-**以图搜图**：选择 TI2T、开启联网并设置 `SerpApi (Google Lens + DuckDuckGo Light)`，每次运行可能消耗两次搜索额度。
-仅首张图片的副本会上传至 [SerpApi](https://serpapi.com/image-api) 并交给 [Google Lens](https://serpapi.com/google-lens-api)。
-必要时会缩放副本并转成 JPEG 以满足 500 KB 限制。请仅使用允许对外分享的图片。
-模型结合原始问题和视觉匹配标题生成文字搜索词，再结合两组来源作答。每组最多使用 `num_results` 条来源。
-上传或 Lens 请求失败时停止。没有匹配时仍可继续文字搜索。T2T 仅使用 Light。
-关闭联网搜索后仅访问模型提供方。关闭查询优化时会发送原始问题，但双阶段以图搜图始终生成搜索词。
-若查询优化失败，节点会在文字搜索前停止。联网时坐标还可能发送至 Nominatim 和 Open-Meteo。
+## 常见问题与测试
 
----
+- **“No connection adapters”** — 请清空 `127.0.0.1:11434` 这样的裸地址，或填写完整的 `http://127.0.0.1:11434`。仍兼容以 `/v1` 结尾的 Ollama 地址。
+- **模型列表为空或不兼容** — 检查 Ollama 是否运行，刷新列表并确认当前模型支持输入类型。已保存的标签会保留。
+- **DuckDuckGo 没有返回结果** — 验证页面可能表现为空结果。请稍后重试，或手动选择其他服务。节点不会自动切换到付费搜索。
 
-## ⚙️ 高级配置（可选）
+激活 ComfyUI 的 Python 环境并确保 Node.js 可用后，可在仓库根目录运行离线测试。
 
-如果你是在本地电脑使用，不想每次都复制粘贴 API Key，有两种配置方式：
-
-### 方式一：使用 .env 文件（推荐）⭐
-
-1. 将 `.env.example` 复制为 `.env`
-2. 编辑 `.env` 文件并填入你的 API keys：
-
-```bash
-OPENAI_API_KEY=sk-your-openai-key-here
-DEEPSEEK_OFFICIAL_API_KEY=sk-your-deepseek-key-here
+```shell
+python -m unittest discover -s tests
+node tests/dropdowns.mjs
 ```
 
-**优势**：
-- ✅ 符合业界标准实践
-- ✅ 自动被 `.gitignore` 排除，不会意外提交到 Git
-- ✅ 更安全，更专业
+## 原版工作流示例
 
-### 方式二：使用 api_config.json
+| [地标和天气](images/ScreenShot_2025-11-26_031749_809.png) | [图片描述](images/ScreenShot_2025-11-26_023515_251.png) | [坐标和天气](images/ScreenShot_2025-11-26_184426_283.png) |
+|---|---|---|
+| ![地标工作流](images/ScreenShot_2025-11-26_031749_809.png) | ![图片描述工作流](images/ScreenShot_2025-11-26_023515_251.png) | ![坐标工作流](images/ScreenShot_2025-11-26_184426_283.png) |
 
-1. 将 `api_config_example.json` 重命名为 `api_config.json`
-2. 编辑并填入你的 API keys：
-
-```json
-{
-    "openai_api_key": "sk-...",
-    "deepseek (official)_api_key": "sk-..."
-}
-```
-
-### API Key 优先级
-
-```
-节点输入框 (最高) > .env 文件 > api_config.json (最低)
-```
-
-> 请勿在共享工作流中保存密钥。仅使用可信的工作流和服务地址。
-
-## 📄 许可证
-
-Apache 2.0 License
+原项目感谢 [comfyui_LLM_party](https://github.com/heshengtao/comfyui_LLM_party) 为模块化设计提供灵感。
 

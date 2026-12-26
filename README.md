@@ -1,326 +1,126 @@
-<div align="center">
+# ComfyUI Live Search
 
-# 🌐 Live Search - Real-time Web Search for ComfyUI
+[中文文档](README_CN.md) · [Original project](https://github.com/Zone-Roam/ComfyUI-Live-Search) · [Fork on GitHub](https://github.com/Wyldhunt/ComfyUI-Live-Search) · [Apache 2.0](LICENSE)
 
-**Connect Your ComfyUI to the Internet | Search, Scrape, Summarize**
+Ask a question, connect an image batch, or do both. Live Search can answer using a local Ollama model, look up current information on the web, or use the first image to guide a reverse image search. The agent returns the answer, source links and search query as separate outputs.
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8%2B-green)](https://www.python.org/)
-[![LLM](https://img.shields.io/badge/LLM-8%2B_Providers-orange)](https://github.com/Zone-Roam/ComfyUI-Live-Search)
+## About this fork
 
-**🔥 Use Cases**: Real-time Weather · News Summary · Fact Checking · Product Reviews · Web Scraping · GPS Coordinate Conversion
+[Zone-Roam](https://github.com/Zone-Roam) created [ComfyUI-Live-Search](https://github.com/Zone-Roam/ComfyUI-Live-Search) and released it under the [Apache License 2.0](LICENSE). Thank you for building the original three-node workflow and sharing it with the community.
 
-**🤖 Supported Models**: GPT-5.1 · DeepSeek-V3 · Gemini 3 Pro · Claude 4.5 · Qwen3 · Doubao · Llama 4 · Ollama
+[Wyldhunt](https://github.com/Wyldhunt) maintains this fork independently. Changes include native Ollama chat, model discovery by capability, image batches, optional Google Lens and SerpApi search, and improvements to page extraction and source attribution. We offered these changes back to the original project in [upstream pull request #5](https://github.com/Zone-Roam/ComfyUI-Live-Search/pull/5).
 
-[中文文档](README_CN.md) | [English](README.md)
+[Install](#install-this-fork) · [First run](#first-run-with-local-ollama) · [Data sharing](#choose-what-leaves-your-machine) · [Node reference](#node-reference) · [Troubleshooting](#troubleshooting-and-tests)
 
-</div>
+## Install this fork
 
----
+Use the Git URL below to get this version. ComfyUI Manager may offer a different build. If the original node is already installed, back up its settings and keep only one copy active under `custom_nodes`. Both versions register the same node names.
 
-## 📖 Why Choose Live Search?
+From ComfyUI’s `custom_nodes` directory, run
 
-**ComfyUI Live Search** brings the internet directly to your workflows! This powerful **internet search node** provides:
-
-✅ **Real-time Search**: DuckDuckGo search engine, stable and reliable  
-✅ **AI Summarization**: Automatically reads web pages and extracts key information  
-✅ **Multi-LLM Support**: GPT-5.1, DeepSeek-V3, Gemini 3 Pro, Claude 4.5, Qwen3, and 8+ LLM providers  
-✅ **Modular Architecture**: Separated API config, search settings, and execution logic  
-✅ **Chinese-Friendly**: Perfect support for Chinese LLM providers (Qwen, Doubao, DeepSeek)
-
-**Typical Use Cases**:
-- 🌤️ Query real-time weather to generate scene images
-- 📰 Fetch latest news and generate related content
-- 🔍 Fact checking and information verification
-- 🛍️ Product information lookup and review summarization
-- 📍 GPS coordinate to location conversion (e.g., "40.00023, 116.27808" → "Beijing, Haidian District")
-- 💬 Pure LLM chat (disable web search for direct AI conversations)
-- 🌐 Any creative workflow requiring internet information
-
-## 🏗️ New Modular Architecture
-
-**Inspired by [comfyui_LLM_party](https://github.com/heshengtao/comfyui_LLM_party)'s excellent design**, we adopt a **modular layered architecture**:
-
-### 📊 Node Composition
-
-```
-🔑 API Loader → ⚙️ Settings → 🌐 Search Agent → Results
-```
-
-| Node | Function | Output |
-|------|----------|--------|
-| **🔑 Live Search API Loader** | API config & model selection | MODEL_CONFIG |
-| **⚙️ Live Search Settings** | Search parameters | SEARCH_SETTINGS |
-| **🌐 Live Search Agent** | Main search logic | answer, source_urls, optimized_prompt |
-
-### ✅ New Architecture Benefits
-
-- **Modular Design**: Separation of config and logic, easier to maintain
-- **Reusability**: One API Loader can connect to multiple Agents
-- **Flexibility**: Different Settings for different scenarios
-- **Professional**: Best practices from large-scale projects
-
-### 🔄 Backward Compatibility
-
-- This package registers the three nodes above. Existing three-node workflows default to direct DuckDuckGo search.
-
----
-
-## ✨ Key Features
-
-- **🔍 DuckDuckGo Search Engine**  
-  Search directly without a key or select an optional SerpApi backend.
-  
-- **🧠 Multi-Provider Model Hub (Text & Vision)**  
-  - **OpenAI**: GPT-5.x, GPT-4.1 family, GPT-4o (now fully TI2T-capable)  
-  - **SiliconFlow**: DeepSeek, Qwen3/Qwen2.5 VL, GLM-4.5V, Qwen3-Omni, etc. (single provider covering 70+ CN models)  
-  - **DeepSeek Official / Aliyun / Volcengine**, **Gemini (OpenAI-format)**, **Anthropic Claude**, **Qwen (Aliyun)**, **Grok**, **Doubao**, **Ollama (local)**  
-
-- **🖼️ Dual Mode: T2T & TI2T**  
-  - **T2T**: Text search and summarization. Ollama also receives any connected images.
-  - **TI2T**: Vision-language pipeline (prompt + IMAGE) for reverse image search, landmark recognition, document reading, etc.  
-  - TI2T can combine image context with live search using a vision-capable model, including local Ollama models.
-
-- **🌦️ Structured Tooling**  
-  - **Open-Meteo** integration for precise real-time weather/time when GPS coordinates are provided  
-  - **geopy + Nominatim** reverse geocoding (lat/lon → city/country)  
-  - **Query Optimization** (rename: `optimize_query`) improves English search keywords while keeping answers in your selected language  
-  - The agent asks the model to distinguish image observations from web evidence and cite numbered sources.
-
-- **🈚 Multi-Language Output**  
-  Explicit output control: **中文** or **English** (no more “Auto” surprises). System prompts enforce consistency for both LLM and VLM flows.
-
-- **🔐 API keys**
-  Keep secrets on the server. Widget values can be saved in workflows and image metadata.
-
-## 🧠 T2T vs TI2T Modes
-
-| Mode | Inputs | Model Slot | Flow | Perfect For |
-|------|--------|------------|------|-------------|
-| **T2T (Text → Text)** | Prompt, optional images for Ollama | `t2t_model` | Search (DuckDuckGo) → read public pages → inject Open-Meteo & geopy context → LLM summarization. | Weather/time, news, fact checking, research, pure LLM chat (disable web search). |
-| **TI2T (Text + IMAGE → Text)** | Prompt + ComfyUI IMAGE tensor | `ti2t_model` | Optional Google Lens lookup → VLM query generation → DuckDuckGo → VLM answer with images and sources. | Landmark recognition, “reverse image” info, screenshot comprehension, visual + real-time hybrid tasks. |
-
-**Implementation Notes**
-- API Loader now provides **independent `t2t_model` / `ti2t_model` dropdowns** per provider. Agent auto-selects based on Settings `mode`.
-- Ollama receives **all attached images in order on every model call**, including T2T and web-off requests. Use a vision-capable model in the active slot when attaching images. Other providers receive only the first image in TI2T and no images in T2T.
-- For reverse search, select **SerpApi (Google Lens + DuckDuckGo Light)**. TI2T uses the first image for Lens and the whole Ollama batch for query generation and the final answer. T2T uses Light only.
-- Both modes reuse the unified **`MODEL_CONFIG`** output, so legacy workflows remain compatible.
-
-#### OpenAI GPT-5.x usage notes
-- Access to GPT-5.1 family still requires an OpenAI plan with GPT-5 privileges (Pro/Team/Enterprise). If the API returns 404/403, double-check your account permissions.
-- Live Search automatically switches GPT-5.* calls to the **Responses API**. You do not need to edit the base URL; simply pick `gpt-5.1`, `gpt-5.1-mini`, `gpt-5`, `gpt-5-mini`, or `gpt-5-pro` in API Loader.
-- The node maps `max_tokens` → OpenAI's `max_output_tokens` under the hood, so you can keep using the same control in the UI.
-- TI2T (image + text) is currently validated for `gpt-5.1`, `gpt-5.1-mini`, `gpt-5`, `gpt-5-mini`, and `gpt-5-pro`. Older GPT-4 models stay available for backward compatibility.
-
-## 🚀 Installation
-
-For this fork's Ollama and Google Lens features, use the Git clone method below.
-The registry package may have different features.
-
-### Method 1: via ComfyUI Manager
-
-1. Open **Manager** panel in ComfyUI
-2. Click **Install Custom Nodes**
-3. Search for `Live Search`
-4. Click **Install** and restart ComfyUI
-
-### Method 2: Git Clone
-
-Navigate to your ComfyUI `custom_nodes` directory and run:
-
-```bash
+```shell
 git clone https://github.com/Wyldhunt/ComfyUI-Live-Search.git
 cd ComfyUI-Live-Search
-
-# If using Portable version of ComfyUI (Recommended)
-..\..\..\python_embeded\python.exe -m pip install -r requirements.txt
-
-# If using system Python or virtual environment
-pip install -r requirements.txt
 ```
 
-Then restart ComfyUI.
+Alternatively, extract the [ZIP of this fork](https://github.com/Wyldhunt/ComfyUI-Live-Search/archive/refs/heads/main.zip) into `custom_nodes/ComfyUI-Live-Search`. Open the folder containing `requirements.txt`, then run **one** command using ComfyUI’s Python.
 
-### Method 3: Manual Installation
-
-1. Download the ZIP file
-2. Extract it to `ComfyUI/custom_nodes/ComfyUI-Live-Search`
-3. Install dependencies as shown in Method 2
-4. Restart ComfyUI
-
-## 🛠️ Usage Guide
-
-### 📸 Demo Screenshots
-
-| Screenshot | Scenario |
-|------------|----------|
-| ![TI2T Landmark + Weather](images/ScreenShot_2025-11-26_031749_809.png) | **TI2T · Eiffel Tower + Web Search**: upload an Eiffel Tower photo, let GPT‑5.1 VLM generate `current local time weather Eiffel Tower Paris France`, run DuckDuckGo, and answer “这里是巴黎埃菲尔铁塔 … 当前温度 …”. |
-| ![TI2T Object ID](images/ScreenShot_2025-11-26_023515_251.png) | **TI2T · Cartoon Recognition**: feed a Pikachu image with prompt “这个东西是什么？”，VLM 模型在 `Web Search OFF` 下直接描述颜色、特征与动画背景。 |
-| ![T2T Coordinates Weather](images/ScreenShot_2025-11-26_184426_283.png) | **T2T · GPS Weather Lookup**: text prompt “Please help me find the current time and weather for coordinates 40.00023661635351, 116.27808154448789...”，启用 web search 获取海淀区实时天气并输出中文摘要。 |
-
-> Tip: mix and match Settings (mode, language, proxy) with different providers to recreate these flows or capture your own demos.
-
----
-
-### Modular Node Workflow (Recommended) ⭐
-
-#### **🔑 Live Search API Loader**
-
-Configure LLM API and model parameters.
-
-#### Ollama setup
-
-Select **Ollama (Local)** and leave **base_url** blank for a local installation.
-The server lists installed tags with `/api/tags` and checks [Ollama capabilities](https://docs.ollama.com/api-reference/show-model-details)
-with `/api/show`. **T2T** lists completion models. **TI2T** requires both completion
-and vision. A multimodal chat model appears in both lists. Embedding-only models
-appear in neither. **Refresh Ollama models** checks for new or changed tags and
-retries missing capability data. Unverified tags can be entered by right-clicking
-the loader. Saved tags are retained, and an incompatible active model produces an
-error before any search. The unused slot does not need a working model.
-
-For another Ollama server, set `LIVE_SEARCH_OLLAMA_URL` in this node's `.env` and
-restart ComfyUI. Leave the widget blank or match that URL. A workflow URL override
-only changes inference. Discovery always uses the server configuration. Ollama
-requests use native `/api/chat` and accept existing URLs ending in `/v1`.
-Stored provider keys only apply to the configured default endpoint.
-
-With web search enabled, the selected backend receives the query. Disabling
-optimization sends the original prompt as the query, except in the two-stage Lens
-flow, which always generates a query. If generation fails, the node stops before
-text search. Coordinates can also go to Nominatim and weather queries to Open-Meteo.
-The search proxy does not apply to Ollama. With search off, only the model provider is contacted.
-For troubleshooting, try T2T with search off first, then enable search and check
-the source URLs and actual query.
-
-Ollama controls the context window. The loader's `max_tokens` sets the output
-limit per call (`num_predict`). Each call has its own context. Allow room for the
-prompt, images, excerpts, reasoning and answer in the largest call. Larger batches
-can increase token usage and latency. Debug logs report token counts for each call.
-
-Run offline tests from the repository root with ComfyUI's Python using
-`python -m unittest discover -s tests` and with Node using `node tests/dropdowns.mjs`.
-
-#### Loader inputs
-
-| Parameter | Description |
-|-----------|-------------|
-| **provider** | Choose provider: OpenAI, SiliconFlow, DeepSeek, Gemini, Anthropic, Qwen, Doubao, Ollama, etc. |
-| **t2t_model** | Text-capable model for T2T mode (LLM) |
-| **ti2t_model** | Vision-language model for TI2T mode (VLM). Shows “No VLM models available” if the provider has none. |
-| **api_key** | API key (optional, supports .env) |
-| **base_url** | API endpoint (optional, falls back to provider defaults) |
-| **temperature** | Temperature (0.0-2.0) |
-| **max_tokens** | Maximum output length |
-| **timeout** | Request timeout |
-
-#### **⚙️ Live Search Settings**
-
-Configure search behavior.
-
-| Parameter | Description |
-|-----------|-------------|
-| **mode** | `T2T` (text) or `TI2T` (text + image). TI2T expects an IMAGE input on the Agent node. |
-| **enable_web_search** | Enable/disable web search (OFF = use as pure LLM) |
-| **num_results** | Maximum sources per search (1–10). Lens and text each use this limit. |
-| **output_language** | Output language: `中文` or `English` |
-| **optimize_query** | LLM-powered search keyword optimization (English-focused for better search recall) |
-| **proxy** | Proxy address (optional) |
-| **search_backend** | Direct DuckDuckGo (default), or SerpApi with DuckDuckGo Light, Search, Images, or Google Lens + DuckDuckGo Light |
-
-#### **🌐 Live Search Agent**
-
-Main search node, connects to the above two nodes.
-
-| Input | Type | Description |
-|-------|------|-------------|
-| **prompt** | STRING | Your question |
-| **model_config** | MODEL_CONFIG | From API Loader |
-| **search_settings** | SEARCH_SETTINGS | From Settings |
-| *(optional)* **image** | IMAGE | Required when `mode = TI2T`. Pass any ComfyUI image tensor (RGB/RGBA). |
-| *(optional)* **role** | STRING | Custom system prompt injected before the default instructions. |
-
-| Output | Description |
-|--------|-------------|
-| **answer** | AI-generated answer |
-| **source_urls** | Referenced source links |
-| **optimized_prompt** | Optimized search query |
-
----
-
-## 🔍 Choosing a search backend
-
-**DuckDuckGo** uses `ddgs` directly. A verification page can look like an empty
-result to the library. The node never automatically switches to a paid service.
-
-To use SerpApi, set `SERPAPI_API_KEY` in the node's ignored `.env` file, restart
-ComfyUI, reload the frontend and choose **search_backend** in **Live Search Settings**.
-Leave the API Loader key for the model provider. Each enabled SerpApi search sends
-the query to SerpApi and may use a credit, including when you rerun a workflow.
-
-| Setting | Sources used for the answer |
+| Installation | Dependency command |
 |---|---|
-| [SerpApi (DuckDuckGo Light)](https://serpapi.com/duckduckgo-light-api) | Organic web results. A good first choice for summaries. |
-| [SerpApi (DuckDuckGo)](https://serpapi.com/duckduckgo-search-api) | Organic results from the regular search endpoint. |
-| [SerpApi (DuckDuckGo Images)](https://serpapi.com/duckduckgo-images-api) | Pages hosting matching images. Uses text keywords and never uploads the input image to SerpApi. |
-| **SerpApi (Google Lens + DuckDuckGo Light)** | TI2T runs a reverse image search followed by a text search. T2T runs Light only. |
+| Windows Desktop with `.venv` in the ComfyUI directory | `..\..\.venv\Scripts\python.exe -m pip install -r requirements.txt` |
+| Windows portable with `python_embeded` beside ComfyUI | `..\..\..\python_embeded\python.exe -m pip install -r requirements.txt` |
+| Activated ComfyUI virtual environment | `python -m pip install -r requirements.txt` |
 
-#### Reverse image search in TI2T
+Restart ComfyUI and refresh the browser after installation or updates.
 
-1. Connect an IMAGE batch and select **TI2T**, **Web Search ON** and **SerpApi (Google Lens + DuckDuckGo Light)**. This can use **two search credits per run**. Only choose it for photos you are comfortable sharing.
-2. The node sends a copy of **image 1 only** to the [SerpApi Image API](https://serpapi.com/image-api) and uses its temporary ID with [Google Lens](https://serpapi.com/google-lens-api). If needed the upload copy is resized and JPEG encoded to fit 500 KB. The model still receives the original resolution.
-3. The model receives your question followed by Lens match titles and writes an English query for DuckDuckGo Light. This step runs even if `optimize_query` is off. A failed upload or Lens request stops the run. A successful lookup with no matches still allows text search.
-4. The model sees both sets of sources and the original question. Lens titles are identification clues for the first image. Text results supply page excerpts or snippets. If only Lens returns usable evidence, the answer includes a warning. Check `optimized_prompt` for the actual text query.
+## First run with local Ollama
 
-Each search uses up to `num_results` unique sources. If extraction fails, the node uses the
-search snippet when available. Images can try up to three extra pages from the
-same response to replace inaccessible results. The order of `source_urls` matches
-the numbers supplied to the model. The model can add background knowledge only
-when very confident and is asked to label it as unverified by the search.
-Confidence and citations are model judgments. Verify important claims against the original pages.
-Only use a trusted proxy, since it controls the final connection to each page.
+1. Start Ollama with a chat model installed. Add **Live Search API Loader**, **Live Search Settings**, and **Live Search Agent** to the graph.
+2. In **API Loader**, select **Ollama (Local)**. Leave `base_url` and `api_key` blank for a standard local setup. Pick an installed `t2t_model`.
+3. In **Settings**, select **T2T**, **English** and **Web Search OFF**. Connect the loader’s `model_config` and the settings node’s `search_settings` to the matching agent inputs.
+4. Enter a question in the agent’s `prompt`, connect `answer` to **Preview Any** and run. An answer here confirms the model connection independently of the search service.
+5. Switch **Web Search ON** to try direct DuckDuckGo. Connect `source_urls` and `optimized_prompt` to two more preview nodes to inspect the sources and search query.
 
----
+### Choose what leaves your machine
 
-## ⚙️ Configuration (Optional)
+| Settings | Where the data goes |
+|---|---|
+| Web Search OFF | Only the configured model provider receives the request. Use a local model and local server for private work. |
+| DuckDuckGo (default) | The text query goes to DuckDuckGo. The node reads result pages. No SerpApi key is needed. |
+| SerpApi (DuckDuckGo Light) or SerpApi (DuckDuckGo) | SerpApi receives the text query. The node reads pages from the organic results. |
+| SerpApi (DuckDuckGo Images) | SerpApi receives keywords. The node looks for pages hosting matching images. |
+| SerpApi (Google Lens + DuckDuckGo Light) | **TI2T uploads a copy of the first image to SerpApi for Lens**, then sends a generated text query to Light. T2T uses Light only. |
 
-For local users who don't want to paste their API key every time, there are two configuration methods:
+SerpApi searches may use account credits. The selected model provider also receives the prompt, applicable images and any excerpts used for the answer. Generated search terms may reveal details visible in a photo. With web search on, coordinates in the prompt may go to Nominatim and weather or time requests may go to Open-Meteo. Only use a trusted search proxy. Ollama calls bypass the search proxy.
 
-### Method 1: Use .env File (Recommended) ⭐
+## Identify a tree from a photo
 
-1. Copy `.env.example` to `.env`
-2. Edit `.env` and fill in your API keys:
+1. Set `SERPAPI_API_KEY` in this node’s local `.env` file and restart ComfyUI. See [configuration](#configuration).
+2. Connect **Load Image** to the agent’s `image` input. Choose a vision model under `ti2t_model`.
+3. Select **TI2T**, **Web Search ON**, **SerpApi (Google Lens + DuckDuckGo Light)** and three results.
+4. Ask *What tree is pictured? Which visible features support the identification?*
 
-```bash
-OPENAI_API_KEY=sk-your-openai-key-here
-DEEPSEEK_OFFICIAL_API_KEY=sk-your-deepseek-key-here
+In a test with a rainbow eucalyptus photo, the model generated the query *Rainbow eucalyptus Eucalyptus deglupta multicolored bark identification*. Lens titles suggested a name. The text search supplied pages about the tree’s distinctive bark. Treat a visual match as a clue and check the cited pages before relying on an identification.
+
+**A combined run can use two search credits**, including on reruns. The node resizes and JPEG-encodes the upload copy if needed to fit the [SerpApi upload limit](https://serpapi.com/image-api) and passes its temporary ID to [Google Lens](https://serpapi.com/google-lens-api). The model receives the question followed by the match titles and always generates a text query for this flow, even when `optimize_query` is off. An upload or Lens request failure stops the run. If Lens finds no matches, the text search still runs. If only Lens produces usable evidence, the answer includes a warning.
+
+## Node reference
+
+### Live Search API Loader
+
+- **Ollama** uses `/api/tags` for installed models, [`/api/show`](https://docs.ollama.com/api-reference/show-model-details) for capabilities and `/api/chat` for inference. **Refresh Ollama models** checks for changes. Right-click the loader to enter an exact model tag manually.
+- **T2T** uses `t2t_model` and lists completion models. **TI2T** uses `ti2t_model`, requires an image and lists models that support both completion and vision. Embedding-only models stay out of both lists.
+- **Ollama receives the entire connected batch on every model call in either mode.** When attaching images in T2T, choose a vision-capable text model. Other providers receive the first image in TI2T and no images in T2T.
+- **Other providers** include OpenAI, Anthropic, Gemini, DeepSeek, SiliconFlow, Qwen, Doubao, Grok and custom OpenAI-compatible endpoints. The OpenAI adapter uses the Responses API for `gpt-5*` models.
+- **Generation settings** include `temperature`, `timeout` in seconds and `max_tokens` per call. For Ollama, `max_tokens` maps to `num_predict`. Configure the context window on the Ollama server. Each call needs room for its input, images, reasoning and output.
+
+### Live Search Settings
+
+| Input | Effect |
+|---|---|
+| `mode` | Selects the T2T or TI2T model slot. |
+| `enable_web_search` | Switches between direct model answers and research. |
+| `search_backend` | Selects the search service. Older workflows default to direct DuckDuckGo. |
+| `num_results` | Requests 1–10 sources per search. With Lens and Light, three can yield up to six sources. |
+| `output_language` | English or Chinese for the answer. |
+| `optimize_query` | Generates English search terms. Switching this off sends the original prompt as the query, except in the combined Lens flow. |
+| `proxy` | Optional proxy URL for search and page requests. |
+
+### Live Search Agent
+
+Connect `model_config` and `search_settings`. Supply a `prompt` and optionally an `image` batch and a custom `role` to guide the response.
+
+| Output | What to inspect |
+|---|---|
+| `answer` | The prompt asks the model to separate what it sees from cited web findings. It may add background facts only when very confident and should mark them as unverified by this search. |
+| `source_urls` | One link per line in citation order. The node uses search snippets when page extraction fails and a snippet is available. |
+| `optimized_prompt` | The actual text query, or a direct-response status with web search off. |
+
+## Configuration
+
+For local Ollama and direct DuckDuckGo, you can skip this step. For other setups, create `.env` beside `__init__.py` using [the example](.env.example) as a guide. Set only the values you need and restart ComfyUI.
+
+- `LIVE_SEARCH_OLLAMA_URL` sets the server used for discovery and default inference. The local default is `http://127.0.0.1:11434`. Changing the workflow’s `base_url` alone changes inference only.
+- `SERPAPI_API_KEY` belongs in server configuration. The loader’s `api_key` is for the model provider.
+- For the default endpoint, model keys are read in order from the node, environment variables, `.env`, then [`api_config.json`](api_config_example.json). Stored keys stay with the configured endpoint. Avoid saving secrets in workflows or image metadata.
+
+## Troubleshooting and tests
+
+- **“No connection adapters”** — Clear a bare address such as `127.0.0.1:11434` or include the scheme, as in `http://127.0.0.1:11434`. Existing Ollama URLs ending in `/v1` are accepted.
+- **Empty or incompatible dropdown** — Check that Ollama is running, refresh the list and verify that the active model supports your inputs. Saved tags are retained.
+- **No DuckDuckGo results** — A verification page can appear as an empty result. Retry later or explicitly choose another backend. The node never switches to paid search automatically.
+
+Run the offline tests from the repository root with ComfyUI’s Python environment active and Node.js available.
+
+```shell
+python -m unittest discover -s tests
+node tests/dropdowns.mjs
 ```
 
-**Advantages**:
-- ✅ Industry standard practice
-- ✅ Automatically excluded by `.gitignore`, won't be accidentally committed
-- ✅ More secure and professional
+## Original workflow examples
 
-### Method 2: Use api_config.json
+| [Landmark and weather](images/ScreenShot_2025-11-26_031749_809.png) | [Image description](images/ScreenShot_2025-11-26_023515_251.png) | [Coordinates and weather](images/ScreenShot_2025-11-26_184426_283.png) |
+|---|---|---|
+| ![Landmark workflow](images/ScreenShot_2025-11-26_031749_809.png) | ![Image description workflow](images/ScreenShot_2025-11-26_023515_251.png) | ![Coordinate workflow](images/ScreenShot_2025-11-26_184426_283.png) |
 
-1. Rename `api_config_example.json` to `api_config.json`
-2. Edit and fill in your API keys:
-
-```json
-{
-    "openai_api_key": "sk-...",
-    "deepseek (official)_api_key": "sk-..."
-}
-```
-
-### API Key Priority
-
-```
-Node Input (Highest) > .env File > api_config.json (Lowest)
-```
-
-> Keep keys out of shared workflows. Only use trusted workflows and endpoints.
-
-## 📄 License
-
-Apache 2.0 License
+The original project credits [comfyui_LLM_party](https://github.com/heshengtao/comfyui_LLM_party) for inspiring its modular design.
