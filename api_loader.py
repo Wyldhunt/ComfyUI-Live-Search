@@ -4,6 +4,7 @@ Handles LLM API configuration separately from the main search logic
 """
 
 import asyncio
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -254,6 +255,34 @@ MODEL_CONFIGS = {
 OLLAMA = "Ollama (Local)"
 _discovery_lock = threading.Lock()
 _capability_cache = {}
+EFFORTS = ["default", "off", "on", "low", "medium", "high", "xhigh", "max"]
+SAMPLERS = {
+    "top_k": ("INT", 0, 1000, 1, "Number of likely tokens to consider."),
+    "top_p": ("FLOAT", 0, 1, 0.01, "Cumulative probability cutoff."),
+    "min_p": ("FLOAT", 0, 1, 0.01, "Minimum probability relative to the most likely token."),
+    "repeat_penalty": ("FLOAT", 0, 3, 0.01, "Penalty for repetition. 1 disables it."),
+    "repeat_last_n": ("INT", 0, 131072, 1, "Tokens checked for repetition. 0 disables the check."),
+    "presence_penalty": ("FLOAT", -2, 2, 0.01, "Penalty for tokens that already appeared."),
+    "frequency_penalty": ("FLOAT", -2, 2, 0.01, "Penalty proportional to token frequency."),
+}
+
+
+def _sampler_input(kind, minimum, maximum, step, hint):
+    default = minimum - 1
+    return kind, {"default": default, "min": default, "max": maximum, "step": step, "advanced": True,
+                  "tooltip": f"Ollama only. {hint} Below {minimum} keeps the model setting."}
+
+
+def _valid_effort(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", value))
+
+
+def ollama_think(config, mode):
+    level = config.get("reasoning_effort", "default")
+    override = config.get("vision_reasoning_effort", "inherit")
+    if mode == "TI2T" and override != "inherit":
+        level = override
+    return {"default": None, "on": True, "off": False}.get(level, level)
 
 
 def ollama_root(url=""):
@@ -299,7 +328,7 @@ def installed_models():
         return list(_installed_tags(session, ollama_root()))
 
 
-def _capabilities(session, root, name):
+def _model_info(session, root, name):
     # Older servers and some model registries do not expose capabilities.
     try:
         response = session.post(root + "/api/show", json={"model": name},
@@ -307,11 +336,15 @@ def _capabilities(session, root, name):
         if response.status_code == 200:
             data = response.json()
             caps = data.get("capabilities") if isinstance(data, dict) else None
-            if isinstance(caps, list):
-                return {c for c in caps if isinstance(c, str) and c}
+            if isinstance(data, dict):
+                capabilities = {c for c in caps if isinstance(c, str) and c} if isinstance(caps, list) else set()
+                thinking = data.get("thinking")
+                values = thinking.get("values") if isinstance(thinking, dict) else None
+                levels = [v for v in values if type(v) is bool or _valid_effort(v)] if isinstance(values, list) else []
+                return capabilities, levels
     except (requests.RequestException, ValueError):
         pass
-    return set()
+    return set(), []
 
 
 def check_ollama_model(config, mode, has_images=False):
@@ -320,12 +353,26 @@ def check_ollama_model(config, mode, has_images=False):
     if root != ollama_root():
         return
     with _ollama_session(config.get("api_key")) as session:
-        caps = _capabilities(session, root, config["model"])
+        caps, levels = _model_info(session, root, config["model"])
     required = {"completion", "vision"} if mode == "TI2T" or has_images else {"completion"}
     if caps and not required.issubset(caps):
         missing = " and ".join(sorted(required - caps))
         raise ValueError(f"{config['model']} lacks {missing} support for {mode}. "
                          "Choose a compatible Ollama model in Live Search API Loader.")
+    think = ollama_think(config, mode)
+    if think is None or think is False:
+        return
+    if levels == [False] or (not levels and caps and "thinking" not in caps):
+        raise ValueError(f"{config['model']} does not advertise thinking. Use default or off for {mode}.")
+    if isinstance(think, str):
+        # Ollama may quietly substitute a default for a name absent from thinking.values.
+        if levels and think not in levels:
+            choices = [v for v in levels if isinstance(v, str)]
+            raise ValueError(f"{config['model']} does not support {think} for {mode}. "
+                             f"Choose default, on, off or one of {choices}.")
+        if caps and not levels and think not in ("low", "medium", "high", "max"):
+            raise ValueError(f"{config['model']} lists no named thinking levels for {mode}. "
+                             f"Ollama needs explicit support for {think}. Try default, on, off or high.")
 
 
 def ollama_catalog():
@@ -334,21 +381,23 @@ def ollama_catalog():
     with _discovery_lock, _ollama_session(config_manager.get_api_key(OLLAMA)) as session:
         tags = _installed_tags(session, root)
         catalog = {"models": list(tags), "base_url": root, "t2t_models": [],
-                   "ti2t_models": [], "embedding_models": [], "unknown_models": []}
+                   "ti2t_models": [], "embedding_models": [], "unknown_models": [], "thinking": {}}
         # Refresh the tag list every time. Reuse only verified, unchanged entries.
         cache = {}
         deadline = time.monotonic() + 12
         for name, digest in tags.items():
             key = (root, name, digest)
-            caps = _capability_cache.get(key) if isinstance(digest, str) and digest else None
+            caps, levels = _capability_cache.get(key, (set(), [])) if isinstance(digest, str) and digest else (set(), [])
             if not caps and time.monotonic() < deadline:
-                caps = _capabilities(session, root, name)
+                caps, levels = _model_info(session, root, name)
             if not caps:
                 catalog["unknown_models"].append(name)
                 continue
             if isinstance(digest, str) and digest:
-                cache[key] = caps
+                cache[key] = caps, levels
             if "completion" in caps:
+                # An empty list denotes legacy thinking support with no named levels.
+                catalog["thinking"][name] = levels or ([] if "thinking" in caps else [False])
                 catalog["t2t_models"].append(name)
                 if "vision" in caps:
                     catalog["ti2t_models"].append(name)
@@ -416,6 +465,20 @@ class LiveSearch_API_Loader:
                 "max_tokens": ("INT", {"default": 2048, "min": 1, "max": 128000, "step": 1,
                                        "tooltip": "Output limit per call. Ollama context size is set on the server."}),
                 "timeout": ("INT", {"default": 120, "min": 10, "max": 600, "step": 10}),
+                "seed": ("INT", {"default": -1, "min": -1, "max": 4294967295, "step": 1,
+                                 "control_after_generate": "fixed",
+                                 "tooltip": "Ollama only. -1 keeps the model default. Use 0 or higher for a specific seed. "
+                                            "ComfyUI changes it once per queued workflow, shared by all calls."}),
+                "reasoning_effort": (EFFORTS, {"default": "default",
+                    "tooltip": "Ollama thinking for both slots. Default leaves the model in control. Named levels vary by model."}),
+                "vision_reasoning_effort": (["inherit", *EFFORTS], {"default": "inherit",
+                    "tooltip": "Override for the vision slot, including T2T image selection. Inherit uses reasoning_effort."}),
+                "num_ctx": ("INT", {"default": 0, "min": 0, "max": 2097152, "step": 1, "advanced": True,
+                                    "tooltip": "Ollama context per call. 0 keeps the configured context. Increasing it uses memory."}),
+                "keep_alive": (["default", "0s", "1m", "5m", "15m", "30m", "1h", "-1"],
+                               {"default": "default", "advanced": True,
+                                "tooltip": "Ollama model residency. 0s unloads after each call. -1 keeps the model loaded."}),
+                **{key: _sampler_input(*spec) for key, spec in SAMPLERS.items()},
             }
         }
 
@@ -425,11 +488,15 @@ class LiveSearch_API_Loader:
     CATEGORY = "LiveSearch"
 
     @classmethod
-    def VALIDATE_INPUTS(cls, t2t_model, ti2t_model):
+    def VALIDATE_INPUTS(cls, t2t_model, ti2t_model, reasoning_effort="default", vision_reasoning_effort="inherit"):
         # ComfyUI's static combo list cannot include dynamically installed tags.
+        if not (_valid_effort(reasoning_effort) and _valid_effort(vision_reasoning_effort)):
+            return "Invalid Ollama reasoning effort."
         return all(isinstance(value, str) and value.strip() for value in (t2t_model, ti2t_model))
 
-    def load_api(self, provider, t2t_model, ti2t_model, api_key="", base_url="", temperature=0.7, max_tokens=2048, timeout=120):
+    def load_api(self, provider, t2t_model, ti2t_model, api_key="", base_url="", temperature=0.7,
+                 max_tokens=2048, timeout=120, seed=-1, reasoning_effort="default", vision_reasoning_effort="inherit",
+                 num_ctx=0, keep_alive="default", **sampling):
         """
         Load and validate API configuration
         Returns a config dict that can be passed to other nodes
@@ -457,6 +524,19 @@ class LiveSearch_API_Loader:
             "timeout": timeout
         }
 
+        if provider == OLLAMA:
+            options = {k: sampling[k] for k, (_, minimum, *_) in SAMPLERS.items()
+                       if k in sampling and sampling[k] >= minimum}
+            if seed != -1:
+                # ComfyUI's native Int node can randomize across a signed 64-bit range.
+                # Fold linked values into the same range as the loader's seed widget.
+                options["seed"] = seed % (1 << 32)
+            if num_ctx > 0:
+                options["num_ctx"] = num_ctx
+            model_config.update(ollama_options=options, reasoning_effort=reasoning_effort,
+                                vision_reasoning_effort=vision_reasoning_effort)
+            if keep_alive != "default":
+                model_config["keep_alive"] = -1 if keep_alive == "-1" else keep_alive
         return (model_config,)
 
 NODE_CLASS_MAPPINGS = {

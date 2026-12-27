@@ -2,13 +2,13 @@
 
 [English](README.md) · [原项目](https://github.com/Zone-Roam/ComfyUI-Live-Search) · [本分支的 GitHub 仓库](https://github.com/Wyldhunt/ComfyUI-Live-Search) · [Apache 2.0](LICENSE)
 
-在 ComfyUI 中提问、连接一批图片，或同时使用文字和图片。可以直接让本地 Ollama 模型回答，也可以联网查找资料，或先用第一张图片进行以图搜图。节点分别输出回答、来源链接和实际使用的搜索词。
+在 ComfyUI 中提问、连接一批图片，或同时使用文字和图片。可以直接让本地 Ollama 模型回答，也可以联网查找资料，或先用第一张图片进行以图搜图。节点分别输出回答、来源链接和实际使用的搜索词。使用 DuckDuckGo 图片搜索时还可以输出由视觉模型选出的一批图片。
 
 ## 关于本分支
 
 [Zone-Roam](https://github.com/Zone-Roam) 创建了 [ComfyUI-Live-Search](https://github.com/Zone-Roam/ComfyUI-Live-Search)，并以 [Apache 2.0 许可证](LICENSE) 开源。感谢原作者设计了这套三节点工作流并与社区分享。
 
-本分支由 [Wyldhunt](https://github.com/Wyldhunt) 独立维护。改动包括 Ollama 原生对话、按能力筛选模型、批量图片输入、可选的 Google Lens 和 SerpApi 搜索，以及网页正文提取和来源标注方面的改进。这些改动已通过[拉取请求 #5](https://github.com/Zone-Roam/ComfyUI-Live-Search/pull/5) 提交给原项目。
+本分支由 [Wyldhunt](https://github.com/Wyldhunt) 独立维护。改动包括 Ollama 原生对话、按能力筛选模型、批量图片输入、Google Lens 辅助检索和可选的文字搜索服务，以及网页正文提取和来源标注方面的改进。最初的改动已通过[拉取请求 #5](https://github.com/Zone-Roam/ComfyUI-Live-Search/pull/5) 提交给原项目。
 
 [安装](#安装本分支) · [首次运行](#首次运行本地-ollama) · [数据流向](#数据会发往哪里) · [节点参考](#节点参考) · [常见问题](#常见问题与测试)
 
@@ -39,30 +39,61 @@ cd ComfyUI-Live-Search
 2. 在 **API Loader** 中选择 **Ollama (Local)**。使用默认本地服务时留空 `base_url` 和 `api_key`，然后在 `t2t_model` 中选择已安装的模型。
 3. 在 **Settings** 中选择 **T2T**、**中文** 和 **Web Search OFF**。将加载器的 `model_config` 及设置节点的 `search_settings` 分别连接到 Agent 的同名输入。
 4. 在 Agent 的 `prompt` 中输入问题，将 `answer` 连接到 **Preview Any** 并运行。先在关闭搜索的情况下确认模型可以回答。
-5. 切换到 **Web Search ON**，尝试直接使用 DuckDuckGo。可将 `source_urls` 和 `optimized_prompt` 分别连接到预览节点，查看来源和搜索词。
+5. 切换到 **开启联网搜索**，尝试直接使用 DuckDuckGo。可将 `source_urls` 和 `optimized_prompt` 分别连接到预览节点，查看来源和搜索词。
 
 ### 数据会发往哪里
+
+**通过初步模型检查后，联网 TI2T 会将第一张图片的副本上传至 SerpApi，供 Google Lens 搜索。** 这也适用于旧版 TI2T 工作流和直接使用 DuckDuckGo 的情况。请先配置 `SERPAPI_API_KEY`。若只想在本地分析图片，请使用本地 Ollama 模型并关闭联网搜索。
+
+**T2T 跳过 Lens。** 两种模式都使用所选的后端搜索文字关键词。旧工作流中原先的 Lens 与 Light 组合选项会自动映射为 DuckDuckGo Light。
 
 | 设置 | 数据流向 |
 |---|---|
 | Web Search OFF | 仅访问所选模型服务。处理私密内容时，请使用本地服务和本地模型。 |
-| DuckDuckGo（默认） | 向 DuckDuckGo 发送文字搜索词，然后读取结果网页。无需 SerpApi 密钥。 |
+| DuckDuckGo（默认） | 向 DuckDuckGo 发送文字搜索词，然后读取结果网页。T2T 模式下无需 SerpApi 密钥。 |
 | SerpApi (DuckDuckGo Light) 或 SerpApi (DuckDuckGo) | 向 SerpApi 发送文字搜索词，然后读取自然搜索结果中的网页。 |
-| SerpApi (DuckDuckGo Images) | 向 SerpApi 发送关键词，查找包含匹配图片的网页。 |
-| SerpApi (Google Lens + DuckDuckGo Light) | **TI2T 会向 SerpApi 上传首张图片的副本供 Lens 搜索**，再将生成的搜索词发送给 Light。T2T 仅使用 Light。 |
+| SerpApi (DuckDuckGo Images) | 向 SerpApi 发送关键词，下载候选图片并读取来源网页。视觉模型服务会收到候选图片的预览。 |
 
 使用 SerpApi 搜索可能消耗账户额度。所选模型服务还会收到问题、适用的图片和用于回答的网页摘录。生成的搜索词可能透露照片中的细节。开启联网后，提示词中的坐标可能发送至 Nominatim，天气或时间查询可能发送至 Open-Meteo。请仅使用可信的搜索代理。Ollama 调用不经过搜索代理。
+
+### 内容控制
+
+`serp_safe` 在所有模式下控制查询措辞、图片选择、图片描述和回答。所有等级都禁止搜寻非法材料或协助违法行为，仍允许合法研究敏感话题。
+
+| 设置 | 模型要求 |
+|---|---|
+| Strict | `not_approved` 只允许适合工作场所的内容。 |
+| Moderate 或 Default | `no_hardcore` 允许 R 级成人题材，排除露骨性行为。 |
+| Off | `approved` 允许按用户要求提供合法、自愿的成年人内容。 |
+
+SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Light 没有安全搜索参数，直接使用 DDGS 时效果取决于版本，模型仍会执行检查。Strict 强制开启 Lens 过滤，Moderate 默认沿用 Lens 的默认过滤，Off 允许关闭 Lens 过滤。显式选择 `lens_safe` 为 `active` 只会收紧 Lens 的筛选。
+
+模型会在上传或搜索前检查请求，在发送改写过的查询前复核关键词，最后检查回答和所选图片。若模型拒绝或决定无效，会停止相应操作并隐藏所有结果字段。后续检查不能撤回已发出的请求。网站的实际内容可能与链接描述不同，模型和服务商都有可能误判，不能保证合法性。请使用可信模型，检查导入的工作流，并限制外部访问 ComfyUI。
+
+每次运行最多增加三次模型调用。关闭联网时只在生成回答后增加一次检查。云端模型可能额外收费。Ollama 的 `keep_alive` 设为 `0s` 时每次调用都可能需要重新加载模型。
 
 ## 根据照片识别树种
 
 1. 在本节点的 `.env` 文件中设置 `SERPAPI_API_KEY` 并重启 ComfyUI。详见[配置](#配置)。
 2. 将 **Load Image** 连接到 Agent 的 `image` 输入，在 `ti2t_model` 中选择视觉模型。
-3. 选择 **TI2T**、**Web Search ON**、**SerpApi (Google Lens + DuckDuckGo Light)**，将结果数设为 3。
+3. 选择 **TI2T**、**开启联网搜索**、**SerpApi (DuckDuckGo)**，将结果数设为 3。其他三个搜索后端同样适用。
 4. 提问“照片中是什么树？哪些可见特征支持这一判断？”
 
 在彩虹桉照片的测试中，模型生成了搜索词 *Rainbow eucalyptus Eucalyptus deglupta multicolored bark identification*。Lens 匹配标题提供了树种线索，文字搜索找到介绍树皮特征的网页。视觉匹配只能提供线索，重要结论请核对原文。
 
-**每次运行组合搜索可能消耗两次搜索额度**，重复运行也可能计费。节点会在必要时缩放首张图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，此组合流程也会生成搜索词。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
+**TI2T 使用 Lens 可能消耗一次 SerpApi 搜索额度，若文字搜索也使用 SerpApi 则可能再消耗一次**，重复运行也可能计费。节点会在必要时缩放首张图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，联网 TI2T 也会生成搜索词。最终回答综合 Lens 匹配结果、文字搜索摘要和网页摘录。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
+
+## 返回一批图片
+
+选择 **SerpApi (DuckDuckGo Images)**，在 `ti2t_model` 中指定视觉模型，将 Agent 的第四个输出 `image` 连接至 **Preview Image**。例如可以提问“最多找两张不同的彩虹桉树皮清晰照片，并解释选择原因”。将 `image_candidates` 设为 5，`max_output_images` 设为 2，模型可返回零张、一张或两张。
+
+- **T2T** 无需参考图片。文本模型可生成搜索词，视觉模型负责查看候选图片并回答。
+- **TI2T** 还会结合输入图片和 Google Lens 匹配信息。输入图片只作参考，不会作为搜索结果输出。
+- 优先下载原图，失败后尝试缩略图。无法读取的图片和重复图片会被跳过。可以从同一次搜索的结果中最多再尝试三条，无需额外调用 SerpApi。
+- 单个文件上限为 8 MiB、1600 万像素。支持 JPEG、PNG、WebP 和 GIF，取第一帧。模型预览图长边最多 640 像素，输出分辨率独立设置。
+- 以模型选中的第一张图片的宽高比为准，按 ComfyUI **Scale Image to Total Pixels** 的算法缩放到 `image_megapixels`（1 MP = 1,048,576 像素）。其余图片使用相同尺寸。`pad` 补黑边保留全图，`center crop` 居中裁剪以填满画面。模型描述裁剪前的完整图片。放大缩略图无法还原原图细节。
+- 模型结合候选图片、可用的网页摘录和原始问题，按相关性选择图片。节点只接受有效的候选编号。没有合适图片时，仅跳过图片分支，仍可使用文本和已有来源。
+- `source_urls` 末尾按图片输出顺序列出实际使用的文件链接。使用缩略图时列出其链接。重复使用图片前请查看来源网站的相关条款。
 
 ## 节点参考
 
@@ -70,9 +101,27 @@ cd ComfyUI-Live-Search
 
 - **Ollama** 通过 `/api/tags` 获取已安装模型，通过 [`/api/show`](https://docs.ollama.com/api-reference/show-model-details) 查询能力，通过 `/api/chat` 生成回答。点击 **Refresh Ollama models** 刷新，右键点击加载器可手动输入完整标签。
 - **T2T** 使用 `t2t_model`，列出支持文本生成的模型。**TI2T** 使用 `ti2t_model`，必须连接图片，列出同时支持文本生成和视觉的模型。纯嵌入模型不列入这两个菜单。
-- **两种模式下每次调用 Ollama 都会发送整批图片。** 在 T2T 中连接图片时，请选择支持视觉的文本模型。其他提供商在 TI2T 中只接收首张图片，在 T2T 中不接收图片。
+- **两种模式下每次调用 Ollama 都会发送整批图片。** 在 T2T 中连接图片时，请选择支持视觉的文本模型。其他提供商在 TI2T 中只接收首张用户图片，在 T2T 中不接收用户图片。使用 DuckDuckGo 图片搜索时，两种模式都会向视觉模型发送候选图片预览。
 - **其他提供商** 包括 OpenAI、Anthropic、Gemini、DeepSeek、硅基流动、通义千问、豆包、Grok 及兼容 OpenAI 的自定义服务。OpenAI 适配器对 `gpt-5*` 模型使用 Responses API。
-- **生成参数** 包括 `temperature`、以秒为单位的 `timeout` 和每次调用的输出上限 `max_tokens`。Ollama 将 `max_tokens` 映射为 `num_predict`。上下文窗口由 Ollama 服务端设置，每次调用需为输入、图片、推理和输出留出空间。
+- **生成参数** 包括 `temperature`、以秒为单位的 `timeout` 和每次调用的输出上限 `max_tokens`。Ollama 将 `max_tokens` 映射为 `num_predict`。每次调用需为输入、图片、推理和输出留出上下文空间。
+
+#### Ollama 参数
+
+以下设置仅作用于 Ollama 原生接口。部分前端需要先展开高级选项。
+
+| 输入 | 作用 |
+|---|---|
+| `seed` | 可设为 0 或正整数。默认 −1 保留模型设置。ComfyUI 原生控件可选固定、递增、递减或随机，每次工作流入队更新一次。一次运行中的所有调用使用同一个种子，网络搜索结果仍可能变化。 |
+| `reasoning_effort` | `default` 沿用模型设置，`on` 或 `off` 请求启用或关闭[思考](https://docs.ollama.com/capabilities/thinking)。具体等级通过原生 `think` 传递。部分模型不能完全关闭思考。 |
+| `vision_reasoning_effort` | `inherit` 沿用上述设置。也可以单独设置视觉模型的等级，包括 T2T 的图片筛选。 |
+| `num_ctx` | 每次调用的上下文长度。0 保留原有设置，增大后可能占用更多内存。 |
+| `keep_alive` | 模型驻留时间。`default` 使用服务端设置，`0s` 每次调用后卸载，`-1` 持续驻留。 |
+| `top_k`、`top_p`、`min_p`、`repeat_penalty`、`repeat_last_n` | 采样及重复惩罚参数。−1 保留原有设置。 |
+| `presence_penalty`、`frequency_penalty` | 范围 −2 至 2。默认 −3 表示不发送该参数。 |
+
+如需在子图外设置种子，可将 ComfyUI 内置的 **Int** 节点连接到子图的 seed 输入。−1 保留模型默认设置，其他外接整数按 2³² 取模，转换为无符号 32 位种子。
+
+下拉菜单从 `/api/show` 读取可用思考等级。某些模型支持思考但未列出等级，旧接口接受的等级不一定产生不同效果。不确定时请选 `default`。Agent 只返回回答，不包含 Ollama 单独提供的思考内容。
 
 ### Live Search Settings
 
@@ -80,25 +129,43 @@ cd ComfyUI-Live-Search
 |---|---|
 | `mode` | 选择 T2T 或 TI2T 模型。 |
 | `enable_web_search` | 切换直接回答和联网搜索。 |
-| `search_backend` | 选择搜索服务。旧工作流默认直接使用 DuckDuckGo。 |
-| `num_results` | 每次搜索请求 1 到 10 条来源。组合搜索设为 3 时，两组最多共 6 条。 |
+| `search_backend` | 选择文字搜索服务，默认直接使用 DuckDuckGo。 |
+| `num_results` | Lens 匹配和网页摘录各自的数量上限，范围 1 到 10。 |
+| `image_candidates` | 最多供模型评估 12 张图片。默认 0 沿用 `num_results`，图片越多占用的上下文越大。 |
+| `max_output_images` | 最多输出 1 至 10 张，默认上限 3 张，允许返回零张。 |
+| `image_megapixels`、`image_fit` | 单张 0.01 至 4 MP，默认 1 MP。设为 0 使用旧模式，长边上限 1024 像素并补黑边。目标长边超过 8192 像素时跳过该图。 |
 | `output_language` | 回答使用中文或英文。 |
-| `optimize_query` | 生成英文搜索词。关闭时使用原始问题搜索，Lens 组合流程除外。 |
+| `optimize_query` | 生成英文搜索词。T2T 关闭此选项时使用原始问题搜索。联网 TI2T 始终在 Lens 搜索后生成搜索词。 |
 | `proxy` | 用于搜索和访问网页的可选代理。 |
+
+#### SerpApi 筛选
+
+每个阶段只发送接口支持的参数。直接 DuckDuckGo 使用其自身的安全搜索选项，并忽略 SerpApi 专用参数。联网 TI2T 仍使用 Lens 设置。
+
+| 接口 | 参数 |
+|---|---|
+| 所有 SerpApi 搜索 | `serp_no_cache` 强制刷新，重复搜索可能额外计费。`serp_zero_trace` 仅限 Cloud 和 Enterprise，仅适用于搜索。联网 TI2T 仍需单独[上传图片](https://serpapi.com/image-api)。 |
+| [DuckDuckGo](https://serpapi.com/duckduckgo-search-api)、[Light](https://serpapi.com/duckduckgo-light-api) 和图片搜索 | `serp_region` 设置地区（如 `us-en`），`serp_time` 可选最近一天、一周、一月或一年。标准版和 Light 支持 Custom，`serp_date_range` 格式为 `2024-01-01..2024-12-31`。 |
+| 标准版和图片搜索 | `serp_safe` 设置安全搜索，`serp_start` 指定跳过的结果数。只请求一页。 |
+| [图片搜索](https://serpapi.com/duckduckgo-images-api) | `image_size`、`image_color`、`image_type`、`image_layout`、`image_license` 和 `hide_ai_images` 在下载前生效。授权选择 Any 表示所有知识共享许可，Default 表示不过滤。请在原网站确认授权。 |
+| [Google Lens](https://serpapi.com/google-lens-api) | `lens_type` 选择视觉匹配、精确匹配或全部。`lens_language`、`lens_country`、`lens_safe` 和 `lens_auto_crop` 控制语言、国家、安全搜索和自动裁剪。选择视觉匹配或全部时，`lens_query` 会随图片直接发送至 Lens。 |
 
 ### Live Search Agent
 
-连接 `model_config` 和 `search_settings`。输入问题 `prompt`，可选接入图片批次 `image` 和自定义角色提示词 `role`。
+连接 `model_config` 和 `search_settings`。输入问题 `prompt`，也可以连接图片批次 `image`。留空 `role` 时，模型作为通用研究助手回答问题。也可以填写特定主题或读者的额外要求。
 
 | 输出 | 内容 |
 |---|---|
 | `answer` | 提示模型区分图像观察、带引用的网页信息和非常有把握的背景知识，并注明哪些知识未经本次搜索验证。 |
-| `source_urls` | 每行一个链接，顺序对应引用编号。网页提取失败时会使用可用的搜索摘要。 |
+| `source_urls` | 每行一个链接，先按引用编号列出网页，再按输出顺序列出所选图片的直链。 |
 | `optimized_prompt` | 实际文字搜索词。关闭联网时显示直接回答的状态。 |
+| `image` | DuckDuckGo 图片搜索选出的 IMAGE 批次。其他后端或关闭联网时跳过此输出。 |
+| `image_descriptions` | 按批次顺序编号的图片描述，使用回答语言。没有图片时为空字符串。 |
+| `image_metadata_json` | 按批次顺序排列的 JSON 数组字符串，无图片时为 `[]`。每条包含从 0 开始的 `batch_index`、从 1 开始的 `candidate_id`、`description`、`title`、`page_url`、`image_url`、`original_url`、`thumbnail_url`、`used_thumbnail`、方向校正后的下载尺寸 `source_width`、`source_height` 和输出 `width`、`height`、`fit`。 |
 
 ## 配置
 
-本地 Ollama 和直接 DuckDuckGo 搜索可跳过此步。其他配置可参考[示例](.env.example)，在 `__init__.py` 旁创建 `.env`。仅填写所需的值并重启 ComfyUI。
+本地 Ollama 在关闭联网搜索或 T2T 直接使用 DuckDuckGo 时可跳过此步。其他配置可参考[示例](.env.example)，在 `__init__.py` 旁创建 `.env`。仅填写所需的值并重启 ComfyUI。
 
 - `LIVE_SEARCH_OLLAMA_URL` 设置模型发现及默认推理的服务器地址，默认为 `http://127.0.0.1:11434`。单独更改工作流的 `base_url` 只影响推理。
 - `SERPAPI_API_KEY` 在服务端设置。加载器的 `api_key` 用于模型提供商。
@@ -106,9 +173,12 @@ cd ComfyUI-Live-Search
 
 ## 常见问题与测试
 
+- **Preview Image 验证失败，显示 “tuple index out of range”** — 更新后请重启 ComfyUI 服务并重新加载界面。工作流可能已经显示了新接口，而服务仍在运行旧版本。
+
 - **“No connection adapters”** — 请清空 `127.0.0.1:11434` 这样的裸地址，或填写完整的 `http://127.0.0.1:11434`。仍兼容以 `/v1` 结尾的 Ollama 地址。
 - **模型列表为空或不兼容** — 检查 Ollama 是否运行，刷新列表并确认当前模型支持输入类型。已保存的标签会保留。
-- **DuckDuckGo 没有返回结果** — 验证页面可能表现为空结果。请稍后重试，或手动选择其他服务。节点不会自动切换到付费搜索。
+- **SerpApi 超时** — Lens 和 DuckDuckGo 图片搜索最多等待 90 秒响应。重新运行前请查看账户记录。节点不会自动重试付费搜索。
+- **DuckDuckGo 没有返回结果** — 验证页面可能表现为空结果。请稍后重试，或手动选择其他服务。文字搜索失败时不会自动更换搜索服务。
 
 激活 ComfyUI 的 Python 环境并确保 Node.js 可用后，可在仓库根目录运行离线测试。
 
