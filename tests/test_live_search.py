@@ -572,11 +572,20 @@ class PolicyTests(unittest.TestCase):
 
     def test_seed_is_native_and_preserves_zero(self):
         kind, spec = loader.LiveSearch_API_Loader.INPUT_TYPES()["optional"]["seed"]
-        self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", "fixed", 1))
+        self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", True, 1))
+        self.assertEqual((spec["min"], spec["default"], spec["max"]), (0, 0, 4294967295))
+        seed_node = package.NODE_CLASS_MAPPINGS["LiveSearch_Seed"]()
+        self.assertEqual(seed_node.INPUT_TYPES()["required"]["seed"], (kind, spec))
         self.assertNotIn("seed", self.config["ollama_options"])
-        for value, expected in [(0, 0), (42, 42), (-2, 4294967294), (4294967296, 0)]:
+        for value in (0, 42, 4294967295):
+            self.assertEqual(seed_node.get_seed(value), (value,))
             config, = loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "t", "v", seed=value)
-            self.assertEqual(config["ollama_options"]["seed"], expected)
+            self.assertEqual(config["ollama_options"]["seed"], value)
+        for value in (-1, -2, 4294967296, True, 1.5):
+            with self.assertRaises(ValueError):
+                seed_node.get_seed(value)
+            with self.assertRaises(ValueError):
+                loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "t", "v", seed=value)
 
     def test_rejects_ambiguous_or_blocked_decisions_before_upload(self):
         for result in (self.block, "yes", '{"decision":"block","decision":"allow"}', None,

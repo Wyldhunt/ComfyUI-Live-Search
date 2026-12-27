@@ -425,6 +425,37 @@ if PromptServer is not None and hasattr(PromptServer, "instance"):
     PromptServer.instance.routes.get("/live_search/ollama/models")(list_models)
 
 
+MAX_SEED = (1 << 32) - 1
+
+
+def seed_input():
+    return "INT", {"default": 0, "min": 0, "max": MAX_SEED, "step": 1, "control_after_generate": True,
+                   "tooltip": "Use ComfyUI's fixed, increment, decrement or randomize control. "
+                              "All Ollama calls in a run share the same nonnegative seed."}
+
+
+def checked_seed(seed):
+    if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+        raise ValueError(f"Use an integer seed from 0 to {MAX_SEED}. Choose randomize for random seeds.")
+    return seed
+
+
+class LiveSearch_Seed:
+    """Expose the bounded native control outside subgraphs without a signed Int widget."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"seed": seed_input()}}
+
+    RETURN_TYPES = ("INT",)
+    RETURN_NAMES = ("seed",)
+    FUNCTION = "get_seed"
+    CATEGORY = "LiveSearch"
+
+    def get_seed(self, seed):
+        return (checked_seed(seed),)
+
+
 class LiveSearch_API_Loader:
     """
     API Configuration Loader Node
@@ -465,10 +496,7 @@ class LiveSearch_API_Loader:
                 "max_tokens": ("INT", {"default": 2048, "min": 1, "max": 128000, "step": 1,
                                        "tooltip": "Output limit per call. Ollama context size is set on the server."}),
                 "timeout": ("INT", {"default": 120, "min": 10, "max": 600, "step": 10}),
-                "seed": ("INT", {"default": -1, "min": -1, "max": 4294967295, "step": 1,
-                                 "control_after_generate": "fixed",
-                                 "tooltip": "Ollama only. -1 keeps the model default. Use 0 or higher for a specific seed. "
-                                            "ComfyUI changes it once per queued workflow, shared by all calls."}),
+                "seed": seed_input(),
                 "reasoning_effort": (EFFORTS, {"default": "default",
                     "tooltip": "Ollama thinking for both slots. Default leaves the model in control. Named levels vary by model."}),
                 "vision_reasoning_effort": (["inherit", *EFFORTS], {"default": "inherit",
@@ -495,7 +523,7 @@ class LiveSearch_API_Loader:
         return all(isinstance(value, str) and value.strip() for value in (t2t_model, ti2t_model))
 
     def load_api(self, provider, t2t_model, ti2t_model, api_key="", base_url="", temperature=0.7,
-                 max_tokens=2048, timeout=120, seed=-1, reasoning_effort="default", vision_reasoning_effort="inherit",
+                 max_tokens=2048, timeout=120, seed=None, reasoning_effort="default", vision_reasoning_effort="inherit",
                  num_ctx=0, keep_alive="default", **sampling):
         """
         Load and validate API configuration
@@ -527,10 +555,8 @@ class LiveSearch_API_Loader:
         if provider == OLLAMA:
             options = {k: sampling[k] for k, (_, minimum, *_) in SAMPLERS.items()
                        if k in sampling and sampling[k] >= minimum}
-            if seed != -1:
-                # ComfyUI's native Int node can randomize across a signed 64-bit range.
-                # Fold linked values into the same range as the loader's seed widget.
-                options["seed"] = seed % (1 << 32)
+            if seed is not None:
+                options["seed"] = checked_seed(seed)
             if num_ctx > 0:
                 options["num_ctx"] = num_ctx
             model_config.update(ollama_options=options, reasoning_effort=reasoning_effort,
@@ -540,10 +566,12 @@ class LiveSearch_API_Loader:
         return (model_config,)
 
 NODE_CLASS_MAPPINGS = {
+    "LiveSearch_Seed": LiveSearch_Seed,
     "LiveSearch_API_Loader": LiveSearch_API_Loader
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "LiveSearch_Seed": "🎲 Live Search Seed",
     "LiveSearch_API_Loader": "🔑 Live Search API Loader"
 }
 

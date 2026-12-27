@@ -111,7 +111,7 @@ These settings apply only to native Ollama calls. Expand advanced controls if yo
 
 | Input | Effect |
 |---|---|
-| `seed` | A nonnegative integer, including 0. The default −1 leaves the model setting alone. ComfyUI’s native control supports fixed, increment, decrement and randomize once per queued workflow. All calls in a run share that seed. Web results may still vary. |
+| `seed` | Integer from 0 to 4,294,967,295. ComfyUI’s native control supports fixed, increment, decrement and randomize once per queued workflow. All Ollama calls in a run share that seed. Web results may still vary. |
 | `reasoning_effort` | `default` leaves [thinking](https://docs.ollama.com/capabilities/thinking) to Ollama. `on` and `off` request true or false. Named levels use the native `think` field. Some models cannot turn thinking off completely. |
 | `vision_reasoning_effort` | `inherit` uses the setting above. Override for all vision-slot calls, including the final T2T image selection. |
 | `num_ctx` | Context tokens per call. 0 preserves your configured window. Large values may require additional memory. |
@@ -119,7 +119,7 @@ These settings apply only to native Ollama calls. Expand advanced controls if yo
 | `top_k`, `top_p`, `min_p`, `repeat_penalty`, `repeat_last_n` | Optional sampling overrides. −1 keeps each existing model setting. |
 | `presence_penalty`, `frequency_penalty` | Optional penalties from −2 to 2. The default −3 leaves the corresponding option unset. |
 
-To control a seed outside a subgraph, connect ComfyUI’s built-in **Int** node to the exposed seed input. The loader reserves −1 for the model default and maps other linked integers into the unsigned 32-bit range using modulo 2³².
+To control a seed outside a subgraph, connect **🎲 Live Search Seed** to the exposed seed input. It has the same range and controls as the loader. Saved browser workflows using the former −1 setting migrate to 0 with Randomize. For API prompts, omit the seed to keep Ollama's default or supply an in-range integer.
 
 The menus read named efforts from `/api/show` when available. Some thinking models report no levels. For these, Ollama’s legacy names may be accepted without a distinct effect. Use `default` when unsure. A saved level unsupported by the active model can be changed in the loader. The agent returns the answer and excludes Ollama’s separate thinking field.
 

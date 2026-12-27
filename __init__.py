@@ -1,14 +1,16 @@
-from .api_loader import LiveSearch_API_Loader
+from .api_loader import LiveSearch_API_Loader, LiveSearch_Seed
 from .search_settings import LiveSearch_Settings
 from .search_agent import LiveSearch_Agent
 
 NODE_CLASS_MAPPINGS = {
+    "LiveSearch_Seed": LiveSearch_Seed,
     "LiveSearch_API_Loader": LiveSearch_API_Loader,
     "LiveSearch_Settings": LiveSearch_Settings,
     "LiveSearch_Agent": LiveSearch_Agent,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "LiveSearch_Seed": "🎲 Live Search Seed",
     "LiveSearch_API_Loader": "🔑 Live Search API Loader",
     "LiveSearch_Settings": "⚙️ Live Search Settings",
     "LiveSearch_Agent": "🌐 Live Search Agent",

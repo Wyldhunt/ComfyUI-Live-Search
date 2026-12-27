@@ -43,17 +43,21 @@ class Loader {
 }
 extension.beforeRegisterNodeDef(Loader, {name: "LiveSearch_API_Loader",
     input: {required: {provider: [[], {live_search_models: catalog}]},
-        optional: {seed: ["INT", {control_after_generate: "fixed"}]}}});
+    optional: {seed: ["INT", {control_after_generate: true}]}}});
 const oldLoader = {type: "LiveSearch_API_Loader", widgets_values:
     [ollama, "t", "v", "", "", 0.7, 60000, 240, -1, "default", "inherit", 50000, "0s", 20, 0.95]};
 const modern = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values]};
+modern.widgets_values[8] = 17;
 modern.widgets_values.splice(9, 0, "increment");
 const previous = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values.slice(0, 8), null]};
 const before = structuredClone([modern, previous]);
 const subgraph = {nodes: [modern, previous], definitions: {subgraphs: [{nodes: [oldLoader]}]}};
 extension.beforeConfigureGraph(subgraph);
 extension.beforeConfigureGraph(subgraph);
-assert.deepEqual(oldLoader.widgets_values.slice(8), [-1, "fixed", "default", "inherit", 50000, "0s", 20, 0.95]);
+assert.deepEqual(oldLoader.widgets_values.slice(8), [0, "randomize", "default", "inherit", 50000, "0s", 20, 0.95]);
+const namedSeed = {type: oldLoader.type, widgets_values_named: {seed: 42}};
+extension.beforeConfigureGraph({nodes: [namedSeed]});
+assert.equal(namedSeed.widgets_values_named.control_after_generate, "fixed");
 assert.deepEqual([modern, previous], before);
 const node = new Loader();
 node.onNodeCreated();

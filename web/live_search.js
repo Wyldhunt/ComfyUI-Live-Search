@@ -122,9 +122,23 @@ app.registerExtension({
             // The native control is saved in the workflow, but is not a Python input.
             // Insert it before reasoning_effort in old positional workflows only.
             if (node.type === "LiveSearch_API_Loader" && hasSeedControl) {
-                if (Array.isArray(values) && values.length > 9 && typeof values[8] === "number"
-                    && typeof values[9] === "string" && !seedModes.has(values[9])) {
-                    values.splice(9, 0, node.widgets_values_named?.control_after_generate ?? "fixed");
+                const named = node.widgets_values_named ?? (Array.isArray(values) ? undefined : values);
+                const previous = named?.seed ?? values?.[8];
+                if (typeof previous === "number") {
+                    const mode = previous < 0 ? "randomize" : "fixed";
+                    if (Array.isArray(values) && typeof values[8] === "number") {
+                        if (!seedModes.has(values[9])) values.splice(9, 0, named?.control_after_generate ?? mode);
+                        if (values[8] < 0) {
+                            values[8] = 0;
+                            values[9] = mode;
+                        }
+                    }
+                    if (named?.seed < 0) {
+                        named.seed = 0;
+                        named.control_after_generate = mode;
+                    } else if (named && named.control_after_generate == null) {
+                        named.control_after_generate = values?.[9] ?? mode;
+                    }
                 }
             }
             if (node.type !== "LiveSearch_Settings") continue;
