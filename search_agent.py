@@ -23,6 +23,7 @@ from bs4 import BeautifulSoup
 from .api_loader import OLLAMA, check_ollama_model, config_manager, ollama_think
 from .search_settings import DIRECT, IMAGE_ENGINE, SERPAPI_ENGINES, serp_options, text_backend
 from .image_results import download_candidates, select_images
+from .fetch_deadline import FetchDeadline
 from .search_policy import content_level, policy_text, query_error, review_action
 
 try:
@@ -353,11 +354,20 @@ class SearchTool:
 
     @staticmethod
     def fetch_url_content(url, timeout=10, proxy=None):
+        return FetchDeadline(time.monotonic() + timeout).run(SearchTool._read_page, url, proxy) or ""
+
+    @staticmethod
+    def _read_page(deadline, url, proxy):
         try:
             for _ in range(4):
+                remaining = deadline.remaining()
+                if not remaining:
+                    return ""
                 with requests.Session() as session:
                     session.trust_env = False
-                    with SearchTool._get_page(session, url, timeout, proxy) as response:
+                    with SearchTool._get_page(session, url, remaining, proxy) as response:
+                        if not deadline.watch(response):
+                            return ""
                         if response.is_redirect:
                             url = urljoin(url, response.headers["Location"])
                             continue
@@ -366,6 +376,8 @@ class SearchTool:
                             return ""
                         body = bytearray()
                         for chunk in response.iter_content(16384):
+                            if not deadline.remaining():
+                                return ""
                             body.extend(chunk)
                             if len(body) >= 1024 * 1024:
                                 break

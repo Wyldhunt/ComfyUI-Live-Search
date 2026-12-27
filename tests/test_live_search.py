@@ -6,6 +6,8 @@ import io
 import json
 import os
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
@@ -451,7 +453,7 @@ class LiveSearchTests(unittest.TestCase):
     def test_independent_candidate_count_ceiling_and_descriptions(self, chat, download, search, fetch):
         search.return_value = [{"url": f"https://a.test/{i}", "summary": "", "title": "Tree",
                                 "thumbnail": f"https://thumb.test/{i}"} for i in range(6)]
-        download.side_effect = lambda url, *args: images.Image.new("RGB", (80, 40), (int(url[-1]), 0, 0))
+        download.side_effect = lambda deadline, url, *args: images.Image.new("RGB", (80, 40), (int(url[-1]), 0, 0))
         settings, = package.LiveSearch_Settings().load_settings(
             "T2T", True, 1, "English", False, search_backend=IMAGES, image_candidates=5,
             max_output_images=2, image_megapixels=0.5, image_type="photo", hide_ai_images=True)
@@ -846,6 +848,57 @@ class SerpApiTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_blocked_image_and_page_reads_aborted_at_deadline(self):
+        for mime in ("image/png", "text/plain"):
+            with self.subTest(mime=mime):
+                release = threading.Event()
+                started = threading.Event()
+                closed = threading.Event()
+                response = self.page(self.body, mime)
+                stream = response.__enter__.return_value
+                stream.raw.connection.sock.shutdown.side_effect = lambda *_: release.set()
+                response.__exit__.side_effect = lambda *_: closed.set()
+
+                def slow_stream(*args):
+                    started.set()
+                    release.wait(3)
+                    yield self.body
+
+                stream.iter_content.side_effect = slow_stream
+                get = Mock(return_value=response)
+                start = time.monotonic()
+                try:
+                    if mime == "image/png":
+                        with patch.object(images, "DOWNLOAD_SECONDS", 0.2):
+                            result = images.download_candidates([dict(self.hit, thumbnail="https://thumb.test/a")],
+                                                               1, None, get)
+                        self.assertEqual(result, [])
+                    else:
+                        with patch.object(agent.SearchTool, "_get_page", get):
+                            self.assertEqual(agent.SearchTool.fetch_url_content(self.hit["url"], timeout=0.2), "")
+                    self.assertLess(time.monotonic() - start, 1.5)
+                    self.assertTrue(started.is_set())
+                    self.assertTrue(closed.wait(1))
+                    get.assert_called_once()
+                finally:
+                    release.set()
+
+    def test_deadline_covers_waiting_for_headers(self):
+        release = threading.Event()
+        response = self.page(self.body)
+
+        def slow_headers(*args):
+            release.wait(3)
+            return response
+
+        try:
+            start = time.monotonic()
+            with patch.object(images, "DOWNLOAD_SECONDS", 0.2):
+                self.assertEqual(images.download_candidates([self.hit], 1, None, slow_headers), [])
+            self.assertLess(time.monotonic() - start, 1.5)
+        finally:
+            release.set()
+
     def test_first_selection_sets_dimensions_and_fit(self):
         first = images.Candidate("a", "a", "", images.Image.new("RGB", (200, 100), "blue"))
         other = images.Candidate("b", "b", "", images.Image.new("RGB", (50, 100), "red"))

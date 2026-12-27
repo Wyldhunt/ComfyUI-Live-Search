@@ -14,9 +14,12 @@ from urllib.parse import urljoin
 import requests
 from PIL import Image, ImageOps
 
+from .fetch_deadline import FetchDeadline
+
 logger = logging.getLogger(__name__)
 
 MAX_BYTES = 8 * 1024 * 1024
+DOWNLOAD_SECONDS = 45
 MAX_PIXELS = 16_000_000
 MAX_EDGE = 1024
 PREVIEW_EDGE = 640
@@ -75,15 +78,17 @@ def _decode(body, megapixels=0):
         return rgb
 
 
-def _download(url, proxy, get_page, deadline, megapixels):
+def _download(deadline, url, proxy, get_page, megapixels):
     # Reuse the page fetcher's public-address and TLS checks on every redirect.
     for _ in range(4):
-        remaining = deadline - time.monotonic()
+        remaining = deadline.remaining()
         if remaining <= 0:
             return None
         with requests.Session() as session:
             session.trust_env = False
             with get_page(session, url, min(remaining, 8), proxy) as response:
+                if not deadline.watch(response):
+                    return None
                 if response.is_redirect:
                     url = urljoin(url, response.headers["Location"])
                     continue
@@ -94,7 +99,7 @@ def _download(url, proxy, get_page, deadline, megapixels):
                     return None
                 body = bytearray()
                 for chunk in response.iter_content(65536):
-                    if len(body) + len(chunk) > MAX_BYTES or time.monotonic() > deadline:
+                    if len(body) + len(chunk) > MAX_BYTES or not deadline.remaining():
                         return None
                     body.extend(chunk)
         return _decode(body, megapixels)
@@ -105,16 +110,16 @@ def download_candidates(results, count, proxy, get_page, megapixels=0):
     candidates = []
     tried = set()
     pixels = set()
-    deadline = time.monotonic() + 45
+    expires = time.monotonic() + DOWNLOAD_SECONDS
     for row in results[:count + 3]:
-        if len(candidates) >= count or time.monotonic() >= deadline:
+        if len(candidates) >= count or time.monotonic() >= expires:
             break
         for url in (row.get("original"), row.get("thumbnail")):
             if not url or url in tried:
                 continue
             tried.add(url)
             try:
-                image = _download(url, proxy, get_page, deadline, megapixels)
+                image = FetchDeadline(expires).run(_download, url, proxy, get_page, megapixels)
             except Exception as exc:
                 # A corrupt remote file must not discard the remaining results or reveal signed URLs.
                 logger.debug("Skipping image result (%s)", type(exc).__name__)
