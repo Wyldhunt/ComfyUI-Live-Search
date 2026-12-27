@@ -16,20 +16,52 @@ vm.runInNewContext(source.replace(/^import .*$/gm, ""), {
     window: {prompt: () => "  my-manual:vision  "},
 });
 const ollama = "Ollama (Local)";
+const legacy = "SerpApi (Google Lens + DuckDuckGo Light)";
+const light = "SerpApi (DuckDuckGo Light)";
+const graph = {nodes: [
+    {type: "LiveSearch_Settings", widgets_values: ["TI2T", true, 3, "English", true, "", legacy],
+        widgets_values_named: {search_backend: legacy}},
+    {type: "LiveSearch_Settings", widgets_values: {search_backend: legacy}},
+    {type: "LiveSearch_Settings", widgets_values_named: {search_backend: "DuckDuckGo"}},
+    {type: "Unrelated", widgets_values_named: {search_backend: legacy}},
+]};
+extension.beforeConfigureGraph(graph);
+assert.equal(graph.nodes[0].widgets_values[6], light);
+assert.equal(graph.nodes[0].widgets_values_named.search_backend, light);
+assert.equal(graph.nodes[1].widgets_values.search_backend, light);
+assert.equal(graph.nodes[2].widgets_values_named.search_backend, "DuckDuckGo");
+assert.equal(graph.nodes[3].widgets_values_named.search_backend, legacy);
 const catalog = {
     [ollama]: {},
     other: {t2t_models: ["text"], ti2t_models: ["vision"]},
 };
 class Loader {
-    widgets = ["provider", "t2t_model", "ti2t_model", "base_url"].map(name => ({name, options: {}}));
+    widgets = ["provider", "t2t_model", "ti2t_model", "base_url", "reasoning_effort", "vision_reasoning_effort"]
+        .map(name => ({name, options: {}}));
     addWidget(type, name, value, callback) { return this.button = {name, callback}; }
     setDirtyCanvas() {}
 }
 extension.beforeRegisterNodeDef(Loader, {name: "LiveSearch_API_Loader",
-    input: {required: {provider: [[], {live_search_models: catalog}]}}});
+    input: {required: {provider: [[], {live_search_models: catalog}]},
+    optional: {seed: ["INT", {control_after_generate: true}]}}});
+const oldLoader = {type: "LiveSearch_API_Loader", widgets_values:
+    [ollama, "t", "v", "", "", 0.7, 60000, 240, -1, "default", "inherit", 50000, "0s", 20, 0.95]};
+const modern = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values]};
+modern.widgets_values[8] = 17;
+modern.widgets_values.splice(9, 0, "increment");
+const previous = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values.slice(0, 8), null]};
+const before = structuredClone([modern, previous]);
+const subgraph = {nodes: [modern, previous], definitions: {subgraphs: [{nodes: [oldLoader]}]}};
+extension.beforeConfigureGraph(subgraph);
+extension.beforeConfigureGraph(subgraph);
+assert.deepEqual(oldLoader.widgets_values.slice(8), [0, "randomize", "default", "inherit", 50000, "0s", 20, 0.95]);
+const namedSeed = {type: oldLoader.type, widgets_values_named: {seed: 42}};
+extension.beforeConfigureGraph({nodes: [namedSeed]});
+assert.equal(namedSeed.widgets_values_named.control_after_generate, "fixed");
+assert.deepEqual([modern, previous], before);
 const node = new Loader();
 node.onNodeCreated();
-const [provider, text, vision, base] = node.widgets;
+const [provider, text, vision, base, effort, visionEffort] = node.widgets;
 provider.value = ollama;
 text.value = "saved:q4";
 vision.value = "saved:vision";
@@ -57,6 +89,7 @@ const filtered = {
     models: ["text", "dual", "embed", "unknown"],
     t2t_models: ["text", "dual"], ti2t_models: ["dual"],
     embedding_models: ["embed"], unknown_models: ["unknown"],
+    thinking: {text: [false, "low", "high", "xhigh", "future"], dual: [], plain: [false]},
 };
 async function finish(data = filtered) {
     pending.shift()(data);
@@ -67,6 +100,16 @@ await finish();
 assert.deepEqual([...text.options.values], ["text", "dual"]);
 assert.deepEqual([...vision.options.values], ["dual"]);
 assert.equal(vision.value, "dual");
+assert.deepEqual([...effort.options.values], ["default", "off", "on", "low", "high", "xhigh", "future"]);
+assert.deepEqual([...visionEffort.options.values], ["inherit", "default", "off", "on", "low", "medium", "high", "max"]);
+text.value = "plain";
+text.callback();
+assert.deepEqual([...effort.options.values], ["default", "off"]);
+effort.value = "future";
+text.value = "dual";
+text.callback();
+assert.equal(effort.value, "future");
+assert.ok(!effort.options.values.includes("xhigh") && effort.options.values.includes("future"));
 assert.match(node.button.name, /unverified/);
 vision.value = "text";
 text.value = "embed";
