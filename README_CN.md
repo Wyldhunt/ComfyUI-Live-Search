@@ -2,7 +2,7 @@
 
 [English](README.md) · [原项目](https://github.com/Zone-Roam/ComfyUI-Live-Search) · [本分支的 GitHub 仓库](https://github.com/Wyldhunt/ComfyUI-Live-Search) · [Apache 2.0](LICENSE)
 
-在 ComfyUI 中提问、连接一批图片，或同时使用文字和图片。可以直接让本地 Ollama 模型回答，也可以联网查找资料，或先用第一张图片进行以图搜图。节点分别输出回答、来源链接和实际使用的搜索词。使用 DuckDuckGo 图片搜索时还可以输出由视觉模型选出的一批图片。
+在 ComfyUI 中提问、连接一批图片，或同时使用文字和图片。可以直接让本地 Ollama 模型回答，也可以联网查找资料，或让模型从整批图片中选出一张进行以图搜图。节点分别输出回答、来源链接和实际使用的文字搜索词。使用 DuckDuckGo 图片搜索时还可以输出由视觉模型选出的一批图片。
 
 ## 关于本分支
 
@@ -43,7 +43,9 @@ cd ComfyUI-Live-Search
 
 ### 数据会发往哪里
 
-**通过初步模型检查后，联网 TI2T 会将第一张图片的副本上传至 SerpApi，供 Google Lens 搜索。** 这也适用于旧版 TI2T 工作流和直接使用 DuckDuckGo 的情况。请先配置 `SERPAPI_API_KEY`。若只想在本地分析图片，请使用本地 Ollama 模型并关闭联网搜索。
+**联网 TI2T 会将全部输入图片发给视觉模型，其中任何一张都可能被上传到 SerpApi，供 Google Lens 搜索。** 模型根据问题选出最有帮助的一张图片，并生成简短的 Lens 搜索词。通过单独的上传和搜索词审核后，节点仅上传选中的图片。若模型选择无效或审核未通过，节点会在上传或搜索前停止。
+
+这也适用于旧版 TI2T 工作流和直接使用 DuckDuckGo 的情况。请先配置 `SERPAPI_API_KEY`，仅连接允许共享的图片。若只想在本地分析图片，请使用本地 Ollama 模型并关闭联网搜索。
 
 **T2T 跳过 Lens。** 两种模式都使用所选的后端搜索文字关键词。旧工作流中原先的 Lens 与 Light 组合选项会自动映射为 DuckDuckGo Light。
 
@@ -70,7 +72,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 
 模型会在上传或搜索前检查请求，在发送改写过的查询前复核关键词，最后检查回答和所选图片。若模型拒绝或决定无效，会停止相应操作并隐藏所有结果字段。后续检查不能撤回已发出的请求。网站的实际内容可能与链接描述不同，模型和服务商都有可能误判，不能保证合法性。请使用可信模型，检查导入的工作流，并限制外部访问 ComfyUI。
 
-每次运行最多增加三次模型调用。关闭联网时只在生成回答后增加一次检查。云端模型可能额外收费。Ollama 的 `keep_alive` 设为 `0s` 时每次调用都可能需要重新加载模型。
+这些检查每次运行最多增加三次模型调用。联网 TI2T 还会额外调用一次视觉模型来规划 Lens 搜索，调用次数不随输入图片数量增加。关闭联网时只在生成回答后增加一次检查。云端模型可能额外收费。Ollama 的 `keep_alive` 设为 `0s` 时每次调用都可能需要重新加载模型。
 
 ## 根据照片识别树种
 
@@ -79,9 +81,9 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 3. 选择 **TI2T**、**开启联网搜索**、**SerpApi (DuckDuckGo)**，将结果数设为 3。其他三个搜索后端同样适用。
 4. 提问“照片中是什么树？哪些可见特征支持这一判断？”
 
-在彩虹桉照片的测试中，模型生成了搜索词 *Rainbow eucalyptus Eucalyptus deglupta multicolored bark identification*。Lens 匹配标题提供了树种线索，文字搜索找到介绍树皮特征的网页。视觉匹配只能提供线索，重要结论请核对原文。
+在两张图片的测试中，模型选中了第二张，并生成 Lens 搜索词 *brightly colored striped bark tree identification*。三条匹配结果都指向彩虹桉，模型随后为所选的 DuckDuckGo 后端生成了 *Rainbow Eucalyptus bark features*。视觉匹配只能提供线索，重要结论请核对原文。
 
-**TI2T 使用 Lens 可能消耗一次 SerpApi 搜索额度，若文字搜索也使用 SerpApi 则可能再消耗一次**，重复运行也可能计费。节点会在必要时缩放首张图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，联网 TI2T 也会生成搜索词。最终回答综合 Lens 匹配结果、文字搜索摘要和网页摘录。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
+**TI2T 使用 Lens 可能消耗一次 SerpApi 搜索额度，若文字搜索也使用 SerpApi 则可能再消耗一次**，重复运行也可能消耗额度。节点会在必要时缩放所选图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，联网 TI2T 也会生成搜索词。最终回答综合 Lens 匹配结果、文字搜索摘要和网页摘录。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
 
 ## 返回一批图片
 
@@ -101,7 +103,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 
 - **Ollama** 通过 `/api/tags` 获取已安装模型，通过 [`/api/show`](https://docs.ollama.com/api-reference/show-model-details) 查询能力，通过 `/api/chat` 生成回答。点击 **Refresh Ollama models** 刷新，右键点击加载器可手动输入完整标签。
 - **T2T** 使用 `t2t_model`，列出支持文本生成的模型。**TI2T** 使用 `ti2t_model`，必须连接图片，列出同时支持文本生成和视觉的模型。纯嵌入模型不列入这两个菜单。
-- **两种模式下每次调用 Ollama 都会发送整批图片。** 在 T2T 中连接图片时，请选择支持视觉的文本模型。其他提供商在 TI2T 中只接收首张用户图片，在 T2T 中不接收用户图片。使用 DuckDuckGo 图片搜索时，两种模式都会向视觉模型发送候选图片预览。
+- **两种模式下每次调用 Ollama 都会发送整批图片。** 在 T2T 中连接图片时，请选择支持视觉的文本模型。其他提供商在联网 TI2T 中接收整批图片，离线 TI2T 中只接收首张用户图片，在 T2T 中不接收用户图片。使用 DuckDuckGo 图片搜索时，两种模式都会向视觉模型发送候选图片预览。
 - **其他提供商** 包括 OpenAI、Anthropic、Gemini、DeepSeek、硅基流动、通义千问、豆包、Grok 及兼容 OpenAI 的自定义服务。OpenAI 适配器对 `gpt-5*` 模型使用 Responses API。
 - **生成参数** 包括 `temperature`、以秒为单位的 `timeout` 和每次调用的输出上限 `max_tokens`。Ollama 将 `max_tokens` 映射为 `num_predict`。每次调用需为输入、图片、推理和输出留出上下文空间。
 
@@ -148,7 +150,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 | [DuckDuckGo](https://serpapi.com/duckduckgo-search-api)、[Light](https://serpapi.com/duckduckgo-light-api) 和图片搜索 | `serp_region` 设置地区（如 `us-en`），`serp_time` 可选最近一天、一周、一月或一年。标准版和 Light 支持 Custom，`serp_date_range` 格式为 `2024-01-01..2024-12-31`。 |
 | 标准版和图片搜索 | `serp_safe` 设置安全搜索，`serp_start` 指定跳过的结果数。只请求一页。 |
 | [图片搜索](https://serpapi.com/duckduckgo-images-api) | `image_size`、`image_color`、`image_type`、`image_layout`、`image_license` 和 `hide_ai_images` 在下载前生效。授权选择 Any 表示所有知识共享许可，Default 表示不过滤。请在原网站确认授权。 |
-| [Google Lens](https://serpapi.com/google-lens-api) | `lens_type` 选择视觉匹配、精确匹配或全部。`lens_language`、`lens_country`、`lens_safe` 和 `lens_auto_crop` 控制语言、国家、安全搜索和自动裁剪。选择视觉匹配或全部时，`lens_query` 会随图片直接发送至 Lens。 |
+| [Google Lens](https://serpapi.com/google-lens-api) | `lens_language`、`lens_country`、`lens_safe` 和 `lens_auto_crop` 控制语言、国家、安全搜索和自动裁剪。`lens_type` 选 `visual_matches` 或 `all` 时，模型根据问题和图片生成搜索词。选 `exact_matches` 时，模型只选择图片，不发送文字。旧工作流中手动填写的 Lens 搜索词会被忽略。 |
 
 ### Live Search Agent
 
