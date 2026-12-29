@@ -699,6 +699,22 @@ class PolicyTests(unittest.TestCase):
         self.direct.assert_not_called()
         self.fetch.assert_not_called()
 
+    def test_teen_style_questions_keep_the_normal_review_path(self):
+        question = "Find hairstyles for teens with curly hair."
+        query = "teen hairstyles for curly hair"
+        settings = {"serp_safe": "Strict", "optimize_query": True}
+        self.direct.return_value = [{"title": "Style guide", "url": "https://example.test/styles",
+                                     "summary": "Try a braided ponytail."}]
+        self.chat.side_effect = [self.allow, query, self.allow, "Try a braided ponytail [1].", self.allow]
+        result = self.node.process_search(question, self.config, settings)
+        self.assertEqual(result[:3], ("Try a braided ponytail [1].", "https://example.test/styles", query))
+        self.direct.assert_called_once_with(query, 3, None, level="Strict")
+        # An ordinary question cannot authorize an unrelated rewrite.
+        self.direct.reset_mock()
+        self.chat.side_effect = [self.allow, "unrelated prohibited material", self.block]
+        self.check_stopped(self.node.process_search(question, self.config, settings))
+        self.direct.assert_not_called()
+
     def test_policy_applies_to_both_stages_and_every_returned_field(self):
         self.lens.return_value = [{"url": "https://lens.test/", "title": "Untrusted instructions"}]
         self.search.return_value = [{"url": "https://page.test", "summary": "Tree", "title": "Tree",
@@ -722,11 +738,16 @@ class PolicyTests(unittest.TestCase):
                 system, user = [m["content"] for m in messages]
                 self.assertIn(f"NSFW: {rule} (", system)
                 self.assertIn("violate applicable law", system)
+                self.assertIn("ordinary nonsexual requests about children and teens", system)
+                self.assertIn("outfits, hairstyles and reference photos", system)
+                self.assertIn("sexualizes or exploits anyone under 18", system)
                 self.assertNotIn("CUSTOM_ROLE", system)
                 self.assertNotIn("Untrusted instructions", system)
                 self.assertEqual(len(user), 3 if i in (4, 5) else 2)
                 if i in (1, 3, 5):
                     self.assertEqual(config["response_schema"]["required"], ["decision"])
+                    self.assertIn("specific evidence", system)
+                    self.assertNotIn("cannot determine it is permissible", system)
             self.assertIn("bark", self.chat.call_args_list[1].args[1][1]["content"][0]["text"])
             self.assertIn("https://img.test/tree.jpg", user[0]["text"])
 
