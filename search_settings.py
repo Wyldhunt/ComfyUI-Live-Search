@@ -55,7 +55,6 @@ SERP_INPUTS = {
                            "Lens only. Default follows serp_safe. Active can tighten Lens filtering. "
                            "Off applies only when serp_safe is Off."),
     "lens_auto_crop": _advanced("BOOLEAN", False, "Let Google Lens crop the uploaded copy to a region of interest."),
-    "lens_query": _advanced("STRING", "", "Optional text sent directly to Lens with the image. Unavailable with exact_matches."),
 }
 
 
@@ -82,13 +81,11 @@ def serp_options(settings, engine):
         if settings.get("lens_auto_crop"):
             params["auto_crop"] = "true"
         kind = settings.get("lens_type", "visual_matches")
+        if kind not in ("visual_matches", "exact_matches", "all"):
+            raise ValueError("Choose a supported lens_type in Live Search Settings.")
         if kind in ("all", "exact_matches"):
             params["type"] = kind
-        query = settings.get("lens_query", "").strip()
-        if query:
-            if kind == "exact_matches":
-                raise ValueError("Clear lens_query or switch lens_type to visual_matches or all.")
-            params["q"] = query
+        # Only reviewed terms from the vision model may become q.
         return params
 
     region = settings.get("serp_region", "").strip().lower()
@@ -147,8 +144,8 @@ class LiveSearch_Settings:
             "required": {
                 "mode": (["T2T", "TI2T"], {
                     "default": "T2T",
-                    "tooltip": "With web search ON, TI2T uploads the first image to SerpApi for Google Lens "
-                               "before searching with the selected backend. Requires SERPAPI_API_KEY.",
+                    "tooltip": "With web search ON, the TI2T model sees the entire batch and chooses one "
+                               "image to upload to SerpApi for Google Lens. Requires SERPAPI_API_KEY.",
                 }),
                 "enable_web_search": ("BOOLEAN", {"default": True, "label_on": "Web ON (TI2T uploads to Lens)",
                                                   "label_off": "Web Search OFF"}),

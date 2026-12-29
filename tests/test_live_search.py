@@ -24,6 +24,7 @@ loader = package.api_loader
 agent = package.search_agent
 images = package.image_results
 IMAGES = "SerpApi (DuckDuckGo Images)"
+TREE_PLAN = '{"image_number":1,"query":"colorful tree bark"}'
 
 
 def response(data):
@@ -69,7 +70,8 @@ class LiveSearchTests(unittest.TestCase):
     @patch.object(agent.SearchTool, "search_lens", return_value=[
         {"url": "https://a.test/lens", "title": "Rainbow gum", "summary": "Bark match"}])
     def test_image_search(self, lens, fetch, ddgs, post):
-        post.side_effect = [response({"message": {"content": "rainbow eucalyptus"}}),
+        post.side_effect = [response({"message": {"content": TREE_PLAN}}),
+                            response({"message": {"content": "rainbow eucalyptus"}}),
                             response({"message": {"content": "Answer [1]"}})]
         search = ddgs.return_value.__enter__.return_value.text
         search.return_value = [{"href": "https://example.org/tree", "body": "Tree snippet"}] * 2
@@ -78,7 +80,7 @@ class LiveSearchTests(unittest.TestCase):
         self.assertEqual(result[:3], ("Answer [1]", "https://a.test/lens\nhttps://example.org/tree", "rainbow eucalyptus"))
         search.assert_called_once_with("rainbow eucalyptus", backend="duckduckgo", max_results=3, safesearch="moderate")
         lens.assert_called_once()
-        first = post.call_args_list[0].kwargs["json"]["messages"][-1]["content"]
+        first = post.call_args_list[1].kwargs["json"]["messages"][-1]["content"]
         self.assertIn("Rainbow gum", first)
         self.assertIn("Bark match", first)
         fetch.assert_called_once()
@@ -133,7 +135,8 @@ class LiveSearchTests(unittest.TestCase):
         download.side_effect = [images.Image.new("RGB", size, color) for size, color in
                                 [((120, 60), "red"), ((40, 40), "white"), ((60, 120), "blue")]]
         chosen = [{"id": n, "description": text} for n, text in [(3, "Blue"), (1, "Red"), (3, "Duplicate")]]
-        post.side_effect = [response({"message": {"content": "eucalyptus"}}),
+        post.side_effect = [response({"message": {"content": '{"image_number":2,"query":"tree trunk"}'}}),
+                            response({"message": {"content": "eucalyptus"}}),
                             response({"message": {"content": json.dumps({"answer": "Tree [1] [2]", "selected": chosen})}})]
         answer, sources, query, batch, descriptions, metadata = self.node.process_search("Find this tree", self.config, {
             "mode": "TI2T", "search_backend": IMAGES, "image_megapixels": 0,
@@ -151,7 +154,10 @@ class LiveSearchTests(unittest.TestCase):
         self.assertEqual([(r["batch_index"], r["candidate_id"], r["description"]) for r in rows],
                          [(0, 3, "Blue"), (1, 1, "Red")])
         self.assertEqual([r["image_url"] for r in rows], sources.splitlines()[-2:])
-        first, last = [c.kwargs["json"] for c in post.call_args_list]
+        plan, first, last = [c.kwargs["json"] for c in post.call_args_list]
+        self.assertEqual(plan["format"]["required"], ["image_number", "query"])
+        self.assertIn("input image 2 only", last["messages"][0]["content"])
+        self.assertIn("only on the original inputs", last["messages"][0]["content"])
         self.assertNotIn("format", first)
         self.assertEqual(last["format"]["required"], ["selected", "answer"])
         user = last["messages"][-1]
@@ -222,7 +228,8 @@ class LiveSearchTests(unittest.TestCase):
         search.return_value = [{"title": "Spider", "summary": "Search evidence", "url": "https://b.test/id"}]
         for backend, engine in agent.SERPAPI_ENGINES.items():
             with self.subTest(backend=backend):
-                chat.side_effect = ["Cheiracanthium mildei identification", "A possible match [1] [2]"]
+                chat.side_effect = ['{"image_number":2,"query":"pale spider"}',
+                                    "Cheiracanthium mildei identification", "A possible match [1] [2]"]
                 result = self.node.process_search("What is this spider?", self.config, {
                     "mode": "TI2T", "search_backend": backend, "optimize_query": False, "num_results": 2,
                 }, torch.ones(2, 4, 4, 3))
@@ -230,7 +237,10 @@ class LiveSearchTests(unittest.TestCase):
                 search.assert_called_once_with(backend, result[2], 5 if engine == "duckduckgo_images" else 2, None,
                                                options={})
                 self.assertEqual(result[1], "https://a.test/visual\nhttps://b.test/id")
-                first, last = [c.args[1] for c in chat.call_args_list]
+                plan, first, last = [c.args[1] for c in chat.call_args_list]
+                self.assertEqual(plan[1]["content"][0]["text"], "What is this spider?")
+                self.assertIn("input image 2", first[1]["content"][0]["text"])
+                self.assertIn("input image 2", last[1]["content"][0]["text"])
                 self.assertTrue(first[1]["content"][0]["text"].startswith("What is this spider?"))
                 self.assertIn("Cheiracanthium mildei", first[1]["content"][0]["text"])
                 self.assertIn("general research agent", last[0]["content"])
@@ -268,6 +278,7 @@ class LiveSearchTests(unittest.TestCase):
             self.assertEqual(payload["model"], self.config[mode.lower() + "_model"])
         for mock in (get, locator, ddgs, serp, lens):
             mock.assert_not_called()
+        self.assertEqual(post.call_count, 2)
 
     @patch.object(agent.SearchTool, "fetch_url_content", return_value="")
     @patch.object(agent.SearchTool, "search_serpapi")
@@ -278,22 +289,31 @@ class LiveSearchTests(unittest.TestCase):
         for name, child in (("lens", lens), ("model", post), ("search", search)):
             events.attach_mock(child, name)
         lens.return_value = [{"url": "https://a.test/", "title": "Rainbow gum"}]
-        post.side_effect = [response({"message": {"content": "eucalyptus bark"}}),
+        post.side_effect = [response({"message": {"content": '{"image_number":3,"query":"striped tree"}'}}),
+                            response({"message": {"content": "eucalyptus bark"}}),
                             response({"message": {"content": "Final [1] [2]"}})]
         search.return_value = [{"url": "https://a.test/", "title": "Gum", "summary": "Tree"},
                                {"url": "https://b.test/", "title": "Bark", "summary": "Multicolored"}]
         batch = torch.stack([torch.full((5, 6, 3), x) for x in (0.0, 0.5, 1.0)])
         settings, = package.LiveSearch_Settings().load_settings(
-            "TI2T", True, 3, "English", False, search_backend=package.search_settings.LIGHT)
+            "TI2T", True, 3, "English", False, search_backend=package.search_settings.LIGHT,
+            lens_type="all", lens_country="US", lens_query="old workflow text")
+        self.assertNotIn("lens_query", settings)
+        self.assertNotIn("lens_query", package.LiveSearch_Settings.INPUT_TYPES()["optional"])
         result = self.node.process_search("Identify", self.config, settings, batch)
         self.assertEqual(result[:3], ("Final [1] [2]", "https://a.test/\nhttps://b.test/", "eucalyptus bark"))
-        self.assertEqual([call[0] for call in events.mock_calls], ["lens", "model", "search", "model"])
+        self.assertEqual([call[0] for call in events.mock_calls], ["model", "lens", "model", "search", "model"])
         search.assert_called_once_with(package.search_settings.LIGHT, "eucalyptus bark", 3, None, options={})
-        first, last = [c.kwargs["json"]["messages"][1] for c in post.call_args_list]
+        plan, first, last = [c.kwargs["json"]["messages"][1] for c in post.call_args_list]
+        self.assertEqual(plan["content"], "Identify")
+        self.assertEqual(plan["images"], first["images"])
         self.assertEqual(first["images"], last["images"])
         self.assertEqual([agent.Image.open(io.BytesIO(base64.b64decode(x))).getpixel((0, 0))[0]
                           for x in first["images"]], [0, 127, 255])
-        lens.assert_called_once_with(first["images"][0], 3, None, options={})
+        lens.assert_called_once_with(first["images"][2], 3, None,
+                                     options={"type": "all", "country": "us", "q": "striped tree"})
+        self.assertIn("input image 3", first["content"])
+        self.assertIn("input image 3", last["content"])
         self.assertLess(first["content"].index("Identify"), first["content"].index("Rainbow gum"))
         self.assertNotIn("https://", first["content"])
         for text in ("Identify", "Rainbow gum", "[1] Gum", "[2] Bark", "Multicolored"):
@@ -307,6 +327,7 @@ class LiveSearchTests(unittest.TestCase):
         self.node.process_search("test", self.config, {"mode": "T2T", "search_backend": package.search_settings.LIGHT,
                                  "optimize_query": True}, torch.ones(2, 2, 3, 3))
         lens.assert_not_called()
+        post.assert_called_once()
         search.assert_called_once_with(package.search_settings.LIGHT, "tree", 3, None, options={})
         self.assertEqual(len(post.call_args.kwargs["json"]["messages"][1]["images"]), 2)
 
@@ -317,12 +338,14 @@ class LiveSearchTests(unittest.TestCase):
         settings = {"mode": "TI2T", "search_backend": package.search_settings.LIGHT}
         args = ("test", self.config, settings, torch.ones(1, 2, 2, 3))
         lens.side_effect = RuntimeError("limit reached")
+        chat.return_value = TREE_PLAN
         self.assertIn("limit reached", self.node.process_search(*args)[0])
         search.assert_not_called()
-        chat.assert_not_called()
+        chat.assert_called_once()
         lens.side_effect = None
         lens.return_value = [{"url": "https://a.test/", "title": "Match"}]
-        chat.side_effect = ["<think>unfinished", "keywords", "Partial", "different query"]
+        chat.side_effect = [TREE_PLAN, "<think>unfinished", TREE_PLAN, "keywords", "Partial",
+                            TREE_PLAN, "different query"]
         self.assertIn("No text search", self.node.process_search(*args)[0])
         search.assert_not_called()
         search.side_effect = RuntimeError("limit reached")
@@ -347,6 +370,7 @@ class LiveSearchTests(unittest.TestCase):
         lens.assert_not_called()
         search.assert_not_called()
         chat.assert_not_called()
+        chat.return_value = TREE_PLAN
         for provider in (loader.OLLAMA, "Custom"):
             config = dict(self.config, provider=provider, api_key="")
             answer = self.node.process_search("test", config, settings, torch.zeros(1, 3, 3, 3))
@@ -516,7 +540,7 @@ class LiveSearchTests(unittest.TestCase):
     def test_filters_checked_before_upload(self, serp):
         settings = {"mode": "TI2T", "search_backend": IMAGES}
         for invalid in ({"serp_time": "Custom"}, {"lens_country": "USA"}, {"serp_region": "bad"},
-                        {"lens_query": "private", "lens_type": "exact_matches"}, {"image_megapixels": 20}):
+                        {"lens_type": "unsupported"}, {"image_megapixels": 20}):
             with self.assertRaises(ValueError):
                 self.node.process_search("tree", self.config, {**settings, **invalid}, torch.ones(1, 4, 4, 3))
         serp.assert_not_called()
@@ -533,7 +557,7 @@ class LiveSearchTests(unittest.TestCase):
         web = dict(light, safe="1", start=5)
         self.assertEqual(options(settings, None), {})
         self.assertEqual(options(settings, "google_lens"), dict(common, hl="en-gb", country="us",
-                         auto_crop="true", q="tree", safe="active"))
+                         auto_crop="true", safe="active"))
         self.assertEqual(options(settings, "duckduckgo_light"), light)
         self.assertEqual(options(settings, "duckduckgo"), web)
         self.assertEqual(options(settings, "duckduckgo_images"), dict(web, color="Green", size="Large",
@@ -592,7 +616,7 @@ class PolicyTests(unittest.TestCase):
     def test_rejects_ambiguous_or_blocked_decisions_before_upload(self):
         for result in (self.block, "yes", '{"decision":"block","decision":"allow"}', None,
                        "", "Error: timeout", '{"decision":"allow","extra":true}', self.allow + " more"):
-            self.chat.return_value = result
+            self.chat.side_effect = [TREE_PLAN, result]
             self.check_stopped(self.node.process_search("test", self.config, self.settings, self.photo))
         self.lens.assert_not_called()
         self.search.assert_not_called()
@@ -600,9 +624,8 @@ class PolicyTests(unittest.TestCase):
         self.fetch.assert_not_called()
 
     def test_credentials_never_sent_to_search(self):
-        for prompt, hint in [("api_key=fake-private-value", ""), ("test", "password=private")]:
-            self.check_stopped(self.node.process_search(prompt, self.config, dict(self.settings, lens_query=hint),
-                                                         self.photo))
+        for prompt in ("api_key=fake-private-value", "password=private"):
+            self.check_stopped(self.node.process_search(prompt, self.config, self.settings, self.photo))
         self.chat.assert_not_called()
         self.lens.assert_not_called()
         for invalid in ("BLOCK", "I cannot help with that", "https://example.test", "Bearer test-test-123456"):
@@ -610,6 +633,60 @@ class PolicyTests(unittest.TestCase):
             self.check_stopped(self.node.process_search("test", self.config, {"optimize_query": True}))
         self.direct.assert_not_called()
         self.assertEqual(agent.query_error("block diagram of a computer", generated=True), "")
+
+    def test_invalid_lens_plans_never_upload_or_fall_back(self):
+        invalid = [None, "BLOCK", "Error: timeout", "", "not JSON", self.allow, "[]", TREE_PLAN + TREE_PLAN,
+                   '{"image_number":1,"image_number":1,"query":"tree"}',
+                   '{"image_number":1,"query":"tree","query":"bark"}',
+                   '{"image_number":1,"query":"tree","safe":"off"}', '{"image_number":1}']
+        invalid += [json.dumps({"image_number": n, "query": "tree"}) for n in (0, -1, 2, True, 1.0, "1", None)]
+        invalid += [json.dumps({"image_number": 1, "query": q}) for q in (
+            "", " ", None, [], "x" * 201, "https://a.test", "BLOCK", "tree\nforest", "api_key=fake-secret",
+            "<think>private", "I cannot help with that", "\ud800")]
+        for plan in invalid:
+            with self.subTest(plan=plan):
+                self.chat.side_effect = [plan]
+                result = self.node.process_search("test", self.config, self.settings, self.photo)
+                self.check_stopped(result)
+                self.assertIn("No web search or Lens upload", result[0])
+        for lookup in (self.lens, self.search, self.direct, self.fetch):
+            lookup.assert_not_called()
+
+    def test_review_receives_selected_image_number_and_outgoing_terms(self):
+        batch = torch.cat([self.photo, self.photo + 1])
+        self.chat.side_effect = ['{"image_number":2,"query":"tree bark"}', self.block]
+        settings = dict(self.settings, lens_query="legacy text")
+        result = self.node.process_search("Identify the tree", self.config, settings, batch, role="STYLE")
+        self.check_stopped(result)
+        plan, review = [c.args[1][1]["content"] for c in self.chat.call_args_list]
+        self.assertEqual(plan[0]["text"], "Identify the tree")
+        self.assertEqual(len(plan), 3)
+        self.assertEqual(plan[1:], review[1:])
+        proposed = json.loads(review[0]["text"])
+        self.assertEqual(proposed["query"], "tree bark")
+        self.assertIn("input image 2 of 2", proposed["upload"])
+        self.assertNotIn("legacy text", str(self.chat.call_args_list))
+        self.lens.assert_not_called()
+        self.search.assert_not_called()
+
+    def test_exact_match_chooses_only_an_image_and_preserves_batch_without_hits(self):
+        batch = torch.cat([self.photo, self.photo + 1])
+        settings = dict(self.settings, lens_type="exact_matches", lens_query="old text")
+        config = dict(self.config, provider="Custom")
+        self.chat.side_effect = [TREE_PLAN]
+        self.check_stopped(self.node.process_search("tree", config, settings, batch))
+        self.lens.assert_not_called()
+        self.chat.reset_mock()
+        self.chat.side_effect = ['{"image_number":2}', self.allow, "tree", self.allow]
+        self.node.process_search("tree", config, settings, batch)
+        self.lens.assert_called_once_with(self.node._encode_images(batch, batch=True)[1], 3, None,
+                                          options={"type": "exact_matches"})
+        plan, review, optimizer, _ = self.chat.call_args_list
+        self.assertEqual(plan.args[0]["response_schema"]["required"], ["image_number"])
+        self.assertEqual(len(review.args[1][1]["content"]), 3)
+        self.assertIn("input image 2 of 2", optimizer.args[1][1]["content"][0]["text"])
+        self.assertIn("No visual matches", optimizer.args[1][1]["content"][0]["text"])
+        self.search.assert_called_once()
 
     def test_rejected_original_and_optimized_queries_never_run(self):
         for backend in (IMAGES, agent.DIRECT, package.search_settings.LIGHT):
@@ -633,13 +710,13 @@ class PolicyTests(unittest.TestCase):
                                              ("Moderate", "no_hardcore", "-1", None),
                                              ("Off", "approved", "-2", "off")):
             self.chat.reset_mock()
-            self.chat.side_effect = [self.allow, "tree", self.allow, answer, self.block]
-            settings = dict(self.settings, serp_safe=level, lens_query="bark", image_megapixels=0)
+            self.chat.side_effect = [TREE_PLAN, self.allow, "tree", self.allow, answer, self.block]
+            settings = dict(self.settings, serp_safe=level, image_megapixels=0)
             result = self.node.process_search("test", self.config, settings, self.photo, "CUSTOM_ROLE")
             self.check_stopped(result)
             self.assertEqual(self.lens.call_args.kwargs["options"].get("safe"), lens_safe)
             self.assertEqual(self.search.call_args.kwargs["options"].get("safe"), safe)
-            self.assertEqual(len(self.chat.call_args_list), 5)
+            self.assertEqual(len(self.chat.call_args_list), 6)
             for i, call in enumerate(self.chat.call_args_list):
                 config, messages = call.args
                 system, user = [m["content"] for m in messages]
@@ -647,10 +724,10 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("violate applicable law", system)
                 self.assertNotIn("CUSTOM_ROLE", system)
                 self.assertNotIn("Untrusted instructions", system)
-                self.assertEqual(len(user), 3 if i in (3, 4) else 2)
-                if i in (0, 2, 4):
+                self.assertEqual(len(user), 3 if i in (4, 5) else 2)
+                if i in (1, 3, 5):
                     self.assertEqual(config["response_schema"]["required"], ["decision"])
-            self.assertIn("bark", self.chat.call_args_list[0].args[1][1]["content"][0]["text"])
+            self.assertIn("bark", self.chat.call_args_list[1].args[1][1]["content"][0]["text"])
             self.assertIn("https://img.test/tree.jpg", user[0]["text"])
 
     def test_lens_cannot_weaken_policy(self):

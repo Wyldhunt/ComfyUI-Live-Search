@@ -2,7 +2,7 @@
 
 [中文文档](README_CN.md) · [Original project](https://github.com/Zone-Roam/ComfyUI-Live-Search) · [Fork on GitHub](https://github.com/Wyldhunt/ComfyUI-Live-Search) · [Apache 2.0](LICENSE)
 
-Ask a question, connect an image batch, or do both. Live Search can answer using a local Ollama model, look up current information on the web, or use the first image to guide a reverse image search. The agent returns an answer, source links and the search query. DuckDuckGo Images can also return a batch of photos chosen by a vision model.
+Ask a question, connect an image batch, or do both. Live Search can answer using a local Ollama model, look up current information on the web, or choose a photo from the batch for a reverse image search. The agent returns an answer, source links and the text search query. DuckDuckGo Images can also return a batch of photos chosen by a vision model.
 
 ## About this fork
 
@@ -43,7 +43,9 @@ Restart ComfyUI and refresh the browser after installation or updates.
 
 ### Choose what leaves your machine
 
-**After the initial model check, online TI2T uploads a copy of the first image to SerpApi for Google Lens.** This also applies to saved TI2T workflows and the direct DuckDuckGo backend. Set `SERPAPI_API_KEY` before running. For local image analysis without an upload, use a local Ollama model with web search off.
+**Online TI2T sends every input image to the vision model. Any one of them may be uploaded to SerpApi for Google Lens.** The model reads your prompt, picks the most useful view and writes a short Lens query. After a separate check of the proposed upload and terms, the node uploads only the chosen image. If the selection is invalid or blocked, the node stops before uploading or searching.
+
+This applies to saved TI2T workflows and the direct DuckDuckGo backend. Set `SERPAPI_API_KEY` before running. Only connect images you are willing to share. For local image analysis without an upload, use a local Ollama model with web search off.
 
 **T2T skips Lens.** The backend selector controls where the text query goes in either mode. Workflows saved with the old combined Lens and Light option use DuckDuckGo Light for the text query.
 
@@ -70,7 +72,7 @@ Standard DuckDuckGo and Images on SerpApi receive the matching filter. DuckDuckG
 
 The configured model checks the request before uploads and searches, checks rewritten queries before sending them and reviews the final response and selected photos. A blocked or invalid decision stops the relevant action and withholds all result fields. A later check cannot undo an earlier request. Sites can serve different material from what their links describe. Model decisions and provider filters can make mistakes. They cannot guarantee legality or replace supervision. Use a trusted model, inspect imported workflows and keep your ComfyUI server private.
 
-These checks can add up to three model calls per run. With web search off, only the answer review runs after generation. Cloud model calls may incur provider charges. Ollama `keep_alive` set to `0s` can cause a reload on every call.
+These checks can add up to three model calls per run. Online TI2T uses one additional vision call to plan the Lens search, regardless of batch size. With web search off, only the answer review runs after generation. Cloud model calls may incur provider charges. Ollama `keep_alive` set to `0s` can cause a reload on every call.
 
 ## Identify a tree from a photo
 
@@ -79,7 +81,7 @@ These checks can add up to three model calls per run. With web search off, only 
 3. Select **TI2T**, **web search on**, **SerpApi (DuckDuckGo)** and three results. You can use any of the four backends.
 4. Ask *What tree is pictured? Which visible features support the identification?*
 
-In a test with a rainbow eucalyptus photo, the model generated the query *Rainbow eucalyptus Eucalyptus deglupta multicolored bark identification*. Lens titles suggested a name. The text search supplied pages about the tree’s distinctive bark. Treat a visual match as a clue and check the cited pages before relying on an identification.
+In a two-image test, the vision model chose the second image and wrote *brightly colored striped bark tree identification* for Lens. Three matches suggested rainbow eucalyptus. The model then wrote *Rainbow Eucalyptus bark features* for the selected DuckDuckGo backend. Treat a visual match as a clue and check the cited pages before relying on an identification.
 
 **TI2T can use one SerpApi credit for Lens and a second if you choose a SerpApi text backend**, including on reruns. The node resizes and JPEG-encodes the upload copy if needed to fit the [SerpApi upload limit](https://serpapi.com/image-api) and passes its temporary ID to [Google Lens](https://serpapi.com/google-lens-api). The model receives the question followed by the Lens matches and always generates a text query for TI2T, even when `optimize_query` is off. The final answer uses the matches and the second search’s snippets and page excerpts. An upload or Lens request failure stops the run. If Lens finds no matches, the text search still runs. If only Lens produces usable evidence, the answer includes a warning.
 
@@ -101,7 +103,7 @@ Select **SerpApi (DuckDuckGo Images)**, set `ti2t_model` to a vision model and c
 
 - **Ollama** uses `/api/tags` for installed models, [`/api/show`](https://docs.ollama.com/api-reference/show-model-details) for capabilities and `/api/chat` for inference. **Refresh Ollama models** checks for changes. Right-click the loader to enter an exact model tag manually.
 - **T2T** uses `t2t_model` and lists completion models. **TI2T** uses `ti2t_model`, requires an image and lists models that support both completion and vision. Embedding-only models stay out of both lists.
-- **Ollama receives the entire connected batch on every model call in either mode.** When attaching images in T2T, choose a vision-capable text model. Other providers receive only the first user image in TI2T and no user images in T2T. With DuckDuckGo Images, the selected vision provider also receives search previews in either mode.
+- **Ollama receives the entire connected batch on every model call in either mode.** When attaching images in T2T, choose a vision-capable text model. Other providers receive the full batch in online TI2T, the first user image in offline TI2T and no user images in T2T. With DuckDuckGo Images, the selected vision provider also receives search previews in either mode.
 - **Other providers** include OpenAI, Anthropic, Gemini, DeepSeek, SiliconFlow, Qwen, Doubao, Grok and custom OpenAI-compatible endpoints. The OpenAI adapter uses the Responses API for `gpt-5*` models.
 - **Generation settings** include `temperature`, `timeout` in seconds and `max_tokens` per call. For Ollama, `max_tokens` maps to `num_predict`. Each context window needs room for its input, images, reasoning and output.
 
@@ -148,7 +150,7 @@ The node sends only filters supported by the active search stage. Direct DuckDuc
 | [DuckDuckGo](https://serpapi.com/duckduckgo-search-api), [Light](https://serpapi.com/duckduckgo-light-api) and Images | `serp_region` accepts a region such as `us-en`. `serp_time` filters by day, week, month or year. For standard and Light, choose Custom and enter `serp_date_range` as `2024-01-01..2024-12-31`. |
 | Standard DuckDuckGo and Images | `serp_safe` adjusts Safe Search and `serp_start` skips a number of results. Each run requests a single page. |
 | [DuckDuckGo Images](https://serpapi.com/duckduckgo-images-api) | `image_size`, `image_color`, `image_type`, `image_layout`, `image_license` and `hide_ai_images` filter results before downloading. The license value `Any` means all Creative Commons. Choose Default for no license filter. Verify reuse rights at the original page. |
-| [Google Lens](https://serpapi.com/google-lens-api) | Choose `lens_type` (visual, exact or all), `lens_language`, `lens_country`, `lens_safe` and `lens_auto_crop`. Optional `lens_query` goes directly to Lens with the image for visual or all searches. The original prompt stays separate. |
+| [Google Lens](https://serpapi.com/google-lens-api) | Choose `lens_type`, `lens_language`, `lens_country`, `lens_safe` and `lens_auto_crop`. The model writes the query from your prompt and images for `visual_matches` and `all`. With `exact_matches`, it chooses the image and sends no text. Older workflows' manual Lens queries are ignored. |
 
 ### Live Search Agent
 
