@@ -278,6 +278,20 @@ def _valid_effort(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", value))
 
 
+def _selection_error(t2t_model, ti2t_model, reasoning_effort, vision_reasoning_effort, *, defer_links=False):
+    for name, model in (("t2t_model", t2t_model), ("ti2t_model", ti2t_model)):
+        if defer_links and model is None:
+            continue
+        if not isinstance(model, str) or not model.strip():
+            return f"Choose a nonempty model name for {name}."
+    for name, effort in (("reasoning_effort", reasoning_effort), ("vision_reasoning_effort", vision_reasoning_effort)):
+        if defer_links and effort is None:
+            continue
+        if not _valid_effort(effort):
+            return f"Invalid Ollama reasoning effort for {name}."
+    return ""
+
+
 def ollama_think(config, mode):
     level = config.get("reasoning_effort", "default")
     override = config.get("vision_reasoning_effort", "inherit")
@@ -465,8 +479,8 @@ class LiveSearch_API_Loader:
         return {
             "required": {
                 "provider": (providers, {"default": "DeepSeek (Official)", "live_search_models": MODEL_CONFIGS}),
-                "t2t_model": (unique_t2t_models, {"default": "deepseek-chat"}),
-                "ti2t_model": (unique_ti2t_models, {"default": "Qwen/Qwen2.5-VL-72B-Instruct"}),
+                "t2t_model": ("COMBO", {"options": unique_t2t_models, "default": "deepseek-chat"}),
+                "ti2t_model": ("COMBO", {"options": unique_ti2t_models, "default": "Qwen/Qwen2.5-VL-72B-Instruct"}),
             },
             "optional": {
                 "api_key": ("STRING", {"default": "", "placeholder": "Leave empty to use .env or config file"}),
@@ -479,9 +493,9 @@ class LiveSearch_API_Loader:
                                  "control_after_generate": "fixed",
                                  "tooltip": "Use the built-in Seed node or choose fixed, increment, decrement "
                                             "or randomize here. All Ollama calls in a run share this seed."}),
-                "reasoning_effort": (EFFORTS, {"default": "default",
+                "reasoning_effort": ("COMBO", {"options": EFFORTS, "default": "default",
                     "tooltip": "Ollama thinking for both slots. Default leaves the model in control. Named levels vary by model."}),
-                "vision_reasoning_effort": (["inherit", *EFFORTS], {"default": "inherit",
+                "vision_reasoning_effort": ("COMBO", {"options": ["inherit", *EFFORTS], "default": "inherit",
                     "tooltip": "Override for the vision slot, including T2T image selection. Inherit uses reasoning_effort."}),
                 "num_ctx": ("INT", {"default": 0, "min": 0, "max": 2097152, "step": 1, "advanced": True,
                                     "tooltip": "Ollama context per call. 0 keeps the configured context. Increasing it uses memory."}),
@@ -498,11 +512,10 @@ class LiveSearch_API_Loader:
     CATEGORY = "LiveSearch"
 
     @classmethod
-    def VALIDATE_INPUTS(cls, t2t_model, ti2t_model, reasoning_effort="default", vision_reasoning_effort="inherit"):
-        # ComfyUI's static combo list cannot include dynamically installed tags.
-        if not (_valid_effort(reasoning_effort) and _valid_effort(vision_reasoning_effort)):
-            return "Invalid Ollama reasoning effort."
-        return all(isinstance(value, str) and value.strip() for value in (t2t_model, ti2t_model))
+    def VALIDATE_INPUTS(cls, t2t_model=None, ti2t_model=None, reasoning_effort="default", vision_reasoning_effort="inherit"):
+        # Dynamic model tags need custom validation. ComfyUI only supplies constants here.
+        return _selection_error(t2t_model, ti2t_model, reasoning_effort, vision_reasoning_effort,
+                                defer_links=True) or True
 
     def load_api(self, provider, t2t_model, ti2t_model, api_key="", base_url="", temperature=0.7,
                  max_tokens=2048, timeout=120, seed=None, reasoning_effort="default", vision_reasoning_effort="inherit",
@@ -511,6 +524,9 @@ class LiveSearch_API_Loader:
         Load and validate API configuration
         Returns a config dict that can be passed to other nodes
         """
+        error = _selection_error(t2t_model, ti2t_model, reasoning_effort, vision_reasoning_effort)
+        if error:
+            raise ValueError(error)
         default = MODEL_CONFIGS[provider]["base_url"]
         resolved_base_url = base_url.strip().rstrip("/") or default
         if provider == OLLAMA:
