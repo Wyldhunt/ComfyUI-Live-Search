@@ -113,7 +113,7 @@ These settings apply only to native Ollama calls. Expand advanced controls if yo
 
 | Input | Effect |
 |---|---|
-| `seed` | Integer from 0 to 4,294,967,295. ComfyUI’s native control supports fixed, increment, decrement and randomize once per queued workflow. All Ollama calls in a run share that seed. Web results may still vary. |
+| `seed` | Matches ComfyUI’s [Seed](https://docs.comfy.org/built-in-nodes/SeedNode) input. Accepts integers from 0 to 9,223,372,036,854,775,807 on 64-bit systems. Defaults to fixed. Choose increment, decrement or randomize to change the seed once per queued workflow. All Ollama calls in a run share that seed. Web results may still vary. |
 | `reasoning_effort` | `default` leaves [thinking](https://docs.ollama.com/capabilities/thinking) to Ollama. `on` and `off` request true or false. Named levels use the native `think` field. Some models cannot turn thinking off completely. |
 | `vision_reasoning_effort` | `inherit` uses the setting above. Override for all vision-slot calls, including the final T2T image selection. |
 | `num_ctx` | Context tokens per call. 0 preserves your configured window. Large values may require additional memory. |
@@ -121,7 +121,7 @@ These settings apply only to native Ollama calls. Expand advanced controls if yo
 | `top_k`, `top_p`, `min_p`, `repeat_penalty`, `repeat_last_n` | Optional sampling overrides. −1 keeps each existing model setting. |
 | `presence_penalty`, `frequency_penalty` | Optional penalties from −2 to 2. The default −3 leaves the corresponding option unset. |
 
-To control a seed outside a subgraph, connect **🎲 Live Search Seed** to the exposed seed input. It has the same range and controls as the loader. Saved browser workflows using the former −1 setting migrate to 0 with Randomize. For API prompts, omit the seed to keep Ollama's default or supply an in-range integer.
+To share a seed across nodes or set one outside a subgraph, connect ComfyUI’s built-in **Seed** to the loader’s `seed` input. When linked, set the control on the source node. For exact values in browser workflows, stay at or below 9,007,199,254,740,991 to avoid JavaScript rounding. Saved browser workflows using the former −1 setting migrate to 0 with Randomize. For API prompts, omit the seed to keep Ollama's default or supply an in-range integer.
 
 The menus read named efforts from `/api/show` when available. Some thinking models report no levels. For these, Ollama’s legacy names may be accepted without a distinct effect. Use `default` when unsure. A saved level unsupported by the active model can be changed in the loader. The agent returns the answer and excludes Ollama’s separate thinking field.
 

@@ -5,6 +5,7 @@ Handles LLM API configuration separately from the main search logic
 
 import asyncio
 import re
+import sys
 import threading
 import time
 from urllib.parse import urlsplit
@@ -425,35 +426,13 @@ if PromptServer is not None and hasattr(PromptServer, "instance"):
     PromptServer.instance.routes.get("/live_search/ollama/models")(list_models)
 
 
-MAX_SEED = (1 << 32) - 1
-
-
-def seed_input():
-    return "INT", {"default": 0, "min": 0, "max": MAX_SEED, "step": 1, "control_after_generate": True,
-                   "tooltip": "Use ComfyUI's fixed, increment, decrement or randomize control. "
-                              "All Ollama calls in a run share the same nonnegative seed."}
+MAX_SEED = sys.maxsize  # Match ComfyUI's built-in SeedNode.
 
 
 def checked_seed(seed):
     if type(seed) is not int or not 0 <= seed <= MAX_SEED:
         raise ValueError(f"Use an integer seed from 0 to {MAX_SEED}. Choose randomize for random seeds.")
     return seed
-
-
-class LiveSearch_Seed:
-    """Expose the bounded native control outside subgraphs without a signed Int widget."""
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {"seed": seed_input()}}
-
-    RETURN_TYPES = ("INT",)
-    RETURN_NAMES = ("seed",)
-    FUNCTION = "get_seed"
-    CATEGORY = "LiveSearch"
-
-    def get_seed(self, seed):
-        return (checked_seed(seed),)
 
 
 class LiveSearch_API_Loader:
@@ -496,7 +475,10 @@ class LiveSearch_API_Loader:
                 "max_tokens": ("INT", {"default": 2048, "min": 1, "max": 128000, "step": 1,
                                        "tooltip": "Output limit per call. Ollama context size is set on the server."}),
                 "timeout": ("INT", {"default": 120, "min": 10, "max": 600, "step": 10}),
-                "seed": seed_input(),
+                "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "step": 1,
+                                 "control_after_generate": "fixed",
+                                 "tooltip": "Use the built-in Seed node or choose fixed, increment, decrement "
+                                            "or randomize here. All Ollama calls in a run share this seed."}),
                 "reasoning_effort": (EFFORTS, {"default": "default",
                     "tooltip": "Ollama thinking for both slots. Default leaves the model in control. Named levels vary by model."}),
                 "vision_reasoning_effort": (["inherit", *EFFORTS], {"default": "inherit",
@@ -566,12 +548,10 @@ class LiveSearch_API_Loader:
         return (model_config,)
 
 NODE_CLASS_MAPPINGS = {
-    "LiveSearch_Seed": LiveSearch_Seed,
     "LiveSearch_API_Loader": LiveSearch_API_Loader
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "LiveSearch_Seed": "🎲 Live Search Seed",
     "LiveSearch_API_Loader": "🔑 Live Search API Loader"
 }
 

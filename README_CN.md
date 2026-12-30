@@ -113,7 +113,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 
 | 输入 | 作用 |
 |---|---|
-| `seed` | 取值范围为 0 至 4,294,967,295 的整数。ComfyUI 原生控件可选固定、递增、递减或随机，每次工作流入队更新一次。一次运行中的所有 Ollama 调用使用同一个种子，网络搜索结果仍可能变化。 |
+| `seed` | 与 ComfyUI 内置的 [Seed](https://docs.comfy.org/built-in-nodes/SeedNode) 输入一致。64 位系统接受 0 至 9,223,372,036,854,775,807 的整数。默认为固定，也可选择递增、递减或随机，每次工作流入队更新一次。一次运行中的所有 Ollama 调用使用同一个种子，网络搜索结果仍可能变化。 |
 | `reasoning_effort` | `default` 沿用模型设置，`on` 或 `off` 请求启用或关闭[思考](https://docs.ollama.com/capabilities/thinking)。具体等级通过原生 `think` 传递。部分模型不能完全关闭思考。 |
 | `vision_reasoning_effort` | `inherit` 沿用上述设置。也可以单独设置视觉模型的等级，包括 T2T 的图片筛选。 |
 | `num_ctx` | 每次调用的上下文长度。0 保留原有设置，增大后可能占用更多内存。 |
@@ -121,7 +121,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 | `top_k`、`top_p`、`min_p`、`repeat_penalty`、`repeat_last_n` | 采样及重复惩罚参数。−1 保留原有设置。 |
 | `presence_penalty`、`frequency_penalty` | 范围 −2 至 2。默认 −3 表示不发送该参数。 |
 
-如需在子图外设置种子，可将 **🎲 Live Search Seed** 连接到子图的 seed 输入。取值范围和控件与加载器相同。旧工作流中的 −1 会在浏览器加载时迁移为 0 并启用随机模式。使用 API 时可省略 seed 以保留 Ollama 默认值，或传入有效的非负整数。
+如需跨节点共享种子或在子图外设置种子，可将 ComfyUI 内置的 **Seed** 节点连接到加载器的 `seed` 输入。连接后请在源节点上设置种子控制方式。为避免 JavaScript 舍入，需要精确保留数值的浏览器工作流请使用不超过 9,007,199,254,740,991 的种子。旧工作流中的 −1 会在浏览器加载时迁移为 0 并启用随机模式。使用 API 时可省略 seed 以保留 Ollama 默认值，或传入有效的非负整数。
 
 下拉菜单从 `/api/show` 读取可用思考等级。某些模型支持思考但未列出等级，旧接口接受的等级不一定产生不同效果。不确定时请选 `default`。Agent 只返回回答，不包含 Ollama 单独提供的思考内容。
 

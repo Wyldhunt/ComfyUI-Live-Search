@@ -536,6 +536,18 @@ class LiveSearchTests(unittest.TestCase):
         self.assertEqual(payload["options"], {"temperature": 0.7, "num_predict": 2048})
         self.assertIs(loader.ollama_think({"reasoning_effort": "on"}, "TI2T"), True)
 
+    @patch.object(agent.requests.Session, "post")
+    def test_large_linked_seed_reaches_ollama_without_truncation(self, post):
+        post.return_value = response({"message": {"content": "OK"}})
+        for seed in (2**50 - 17, 2**53 + 1, sys.maxsize):
+            config, = loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "t", "v", seed=seed)
+            for mode in ("T2T", "TI2T"):
+                self.node.process_search("test", config, {"mode": mode, "enable_web_search": False},
+                                         torch.zeros(1, 4, 5, 3))
+                sent = post.call_args.kwargs["json"]["options"]["seed"]
+                self.assertIs(type(sent), int)
+                self.assertEqual(sent, seed)
+
     @patch.object(agent.SearchTool, "_serpapi")
     def test_filters_checked_before_upload(self, serp):
         settings = {"mode": "TI2T", "search_backend": IMAGES}
@@ -596,20 +608,18 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(torch.is_tensor(result[3]))
         self.assertEqual(result[4:], ("", "[]"))
 
-    def test_seed_is_native_and_preserves_zero(self):
+    def test_native_seed_range_and_removal_of_duplicate_node(self):
         kind, spec = loader.LiveSearch_API_Loader.INPUT_TYPES()["optional"]["seed"]
-        self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", True, 1))
-        self.assertEqual((spec["min"], spec["default"], spec["max"]), (0, 0, 4294967295))
-        seed_node = package.NODE_CLASS_MAPPINGS["LiveSearch_Seed"]()
-        self.assertEqual(seed_node.INPUT_TYPES()["required"]["seed"], (kind, spec))
+        self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", "fixed", 1))
+        self.assertEqual((spec["min"], spec["default"], spec["max"]), (0, 0, sys.maxsize))
+        for module in (loader, package):
+            self.assertNotIn("LiveSearch_Seed", module.NODE_CLASS_MAPPINGS)
+            self.assertNotIn("LiveSearch_Seed", module.NODE_DISPLAY_NAME_MAPPINGS)
         self.assertNotIn("seed", self.config["ollama_options"])
-        for value in (0, 42, 4294967295):
-            self.assertEqual(seed_node.get_seed(value), (value,))
+        for value in (0, 42, 2**32 - 1, 2**32, 2**50, 2**53 - 1, sys.maxsize):
             config, = loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "t", "v", seed=value)
             self.assertEqual(config["ollama_options"]["seed"], value)
-        for value in (-1, -2, 4294967296, True, 1.5):
-            with self.assertRaises(ValueError):
-                seed_node.get_seed(value)
+        for value in (-1, -2, sys.maxsize + 1, True, 1.5, "42"):
             with self.assertRaises(ValueError):
                 loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "t", "v", seed=value)
 
