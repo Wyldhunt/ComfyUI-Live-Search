@@ -664,8 +664,11 @@ class LLMClient:
 
 
 class LiveSearch_Agent:
+    DESCRIPTION = ("ComfyUI reuses cached results while inputs stay unchanged. Change the prompt, "
+                   "settings or seed to run a fresh search.")
+
     @classmethod
-    def INPUT_TYPES(s):
+    def INPUT_TYPES(cls):
         return {
             "required": {
                 "prompt": ("STRING", {"multiline": True, "dynamicPrompts": False, "placeholder": "e.g., 北京现在的天气 / What is the weather in Beijing?"}),
@@ -1023,11 +1026,6 @@ class LiveSearch_Agent:
                       "background knowledge as appropriate. Label additional knowledge as unverified "
                       "by this search. Leave out any section for which you have nothing to add.")
         return system, question
-
-    @classmethod
-    def IS_CHANGED(cls, **kwargs):
-        # A linked settings node may change. Never reuse stale web responses.
-        return float("nan")
 
     @staticmethod
     def _messages(system, text, images):

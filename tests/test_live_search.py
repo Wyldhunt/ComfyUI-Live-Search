@@ -49,7 +49,34 @@ class LiveSearchTests(unittest.TestCase):
         get.return_value = response({"models": [{"name": "Z:latest"}, {"model": "a:q4"}, {"name": "a:q4"}]})
         self.assertEqual(loader.installed_models(), ["a:q4", "Z:latest"])
         self.assertTrue(get.call_args.args[0].endswith("/api/tags"))
-        self.assertTrue(loader.LiveSearch_API_Loader.VALIDATE_INPUTS("a:q4", "Z:latest"))
+        self.assertIs(loader.LiveSearch_API_Loader.VALIDATE_INPUTS("a:q4", "Z:latest"), True)
+
+    def test_use_comfy_input_cache(self):
+        # Any forced change upstream invalidates the agent and all of its consumers.
+        for name, cls in package.NODE_CLASS_MAPPINGS.items():
+            with self.subTest(node=name):
+                self.assertFalse(hasattr(cls, "IS_CHANGED"))
+                self.assertFalse(getattr(cls, "OUTPUT_NODE", False))
+
+    def test_validate_linked_loader_inputs(self):
+        cls = loader.LiveSearch_API_Loader
+        inputs = cls.INPUT_TYPES()
+        fields = {**inputs["required"], **inputs["optional"]}
+        valid = dict(t2t_model="custom:tag", ti2t_model="vision", reasoning_effort="high",
+                     vision_reasoning_effort="inherit")
+        self.assertIs(cls.VALIDATE_INPUTS(), True)
+        for name in valid:
+            with self.subTest(name=name):
+                kind, spec = fields[name]
+                self.assertEqual(kind, "COMBO")
+                self.assertIn(spec["default"], spec["options"])
+                linked = {**valid, name: None}
+                self.assertIs(cls.VALIDATE_INPUTS(**linked), True)
+                invalid = {**valid, name: " "}
+                self.assertIn(name, cls.VALIDATE_INPUTS(**invalid))
+                for resolved in (linked, invalid):
+                    with self.assertRaisesRegex(ValueError, name):
+                        cls().load_api(loader.OLLAMA, **resolved)
 
     def test_urls(self):
         for suffix in ("", "/v1/", "/api/chat", "/api", "/v1/chat/completions", "/api/show"):
@@ -208,11 +235,18 @@ class LiveSearchTests(unittest.TestCase):
     def test_settings_migrate_legacy_lens_backend(self):
         cls = package.LiveSearch_Settings
         legacy = "SerpApi (Google Lens + DuckDuckGo Light)"
-        choices = cls.INPUT_TYPES()["optional"]["search_backend"][0]
+        kind, spec = cls.INPUT_TYPES()["optional"]["search_backend"]
+        self.assertEqual(kind, "COMBO")
+        choices = spec["options"]
         self.assertEqual(choices, [agent.DIRECT, *agent.SERPAPI_ENGINES])
         self.assertNotIn(legacy, choices)
-        self.assertTrue(cls.VALIDATE_INPUTS(legacy))
-        self.assertIsNot(cls.VALIDATE_INPUTS("bogus"), True)
+        self.assertIs(cls.VALIDATE_INPUTS(), True)
+        self.assertIs(cls.VALIDATE_INPUTS(None), True)
+        self.assertIs(cls.VALIDATE_INPUTS(legacy), True)
+        self.assertIn("backend", cls.VALIDATE_INPUTS("bogus"))
+        for value in (None, "bogus"):
+            with self.assertRaisesRegex(ValueError, "backend"):
+                cls().load_settings("TI2T", True, 3, "English", True, search_backend=value)
         for mode in ("T2T", "TI2T"):
             settings, = cls().load_settings(mode, True, 3, "English", True, search_backend=legacy)
             self.assertEqual(settings["search_backend"], "SerpApi (DuckDuckGo Light)")

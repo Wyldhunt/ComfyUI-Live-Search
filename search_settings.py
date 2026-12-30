@@ -41,7 +41,8 @@ SERP_INPUTS = {
     "serp_date_range": _advanced("STRING", "", "When Custom is selected, use YYYY-MM-DD..YYYY-MM-DD."),
     "serp_start": _advanced("INT", 0, "Result offset for standard DuckDuckGo or Images. No automatic extra pages.",
                             min=0, max=10000),
-    "serp_no_cache": _advanced("BOOLEAN", False, "Force fresh SerpApi searches. This can use additional credits on reruns."),
+    "serp_no_cache": _advanced("BOOLEAN", False, "Bypass SerpApi's cache when the agent runs. "
+                              "ComfyUI can still reuse an unchanged result."),
     "serp_zero_trace": _advanced("BOOLEAN", False, "SerpApi Cloud/Enterprise only. Applies to searches, not the separate Lens upload."),
     **{name: _advanced(["Default", *choices], "Default",
                        "DuckDuckGo Images license filter. Any means all Creative Commons. Verify rights at the source."
@@ -158,7 +159,8 @@ class LiveSearch_Settings:
             },
             "optional": {
                 "proxy": ("STRING", {"default": "", "placeholder": "http://127.0.0.1:7890 (Optional)"}),
-                "search_backend": ([DIRECT, *SERPAPI_ENGINES], {
+                "search_backend": ("COMBO", {
+                    "options": [DIRECT, *SERPAPI_ENGINES],
                     "default": DIRECT,
                     "tooltip": "Online TI2T uses Lens first. Each SerpApi search may use a credit. "
                                "DuckDuckGo Images downloads candidates and sends previews to the "
@@ -183,6 +185,9 @@ class LiveSearch_Settings:
 
     @classmethod
     def VALIDATE_INPUTS(cls, search_backend=DIRECT):
+        if search_backend is None:
+            # A connected value is available only when load_settings executes.
+            return True
         # Accept the retired combined value in saved API prompts without advertising it.
         try:
             text_backend(search_backend)

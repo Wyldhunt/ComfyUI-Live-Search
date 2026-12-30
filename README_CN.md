@@ -83,7 +83,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 
 在两张图片的测试中，模型选中了第二张，并生成 Lens 搜索词 *brightly colored striped bark tree identification*。三条匹配结果都指向彩虹桉，模型随后为所选的 DuckDuckGo 后端生成了 *Rainbow Eucalyptus bark features*。视觉匹配只能提供线索，重要结论请核对原文。
 
-**TI2T 使用 Lens 可能消耗一次 SerpApi 搜索额度，若文字搜索也使用 SerpApi 则可能再消耗一次**，重复运行也可能消耗额度。节点会在必要时缩放所选图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，联网 TI2T 也会生成搜索词。最终回答综合 Lens 匹配结果、文字搜索摘要和网页摘录。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
+**TI2T 使用 Lens 可能消耗一次 SerpApi 搜索额度，若文字搜索也使用 SerpApi 则可能再消耗一次**。命中 ComfyUI 缓存时不会发送搜索请求。节点会在必要时缩放所选图片的副本并将它转换为 JPEG，以符合 [SerpApi 上传限制](https://serpapi.com/image-api)，再把临时图片 ID 传给 [Google Lens](https://serpapi.com/google-lens-api)。模型根据原始问题和追加的匹配标题生成搜索词。即使关闭 `optimize_query`，联网 TI2T 也会生成搜索词。最终回答综合 Lens 匹配结果、文字搜索摘要和网页摘录。上传或 Lens 请求失败时停止。若 Lens 未找到匹配，仍会继续文字搜索。若仅有 Lens 结果可用，回答中会附上提示。
 
 ## 返回一批图片
 
@@ -146,7 +146,7 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 
 | 接口 | 参数 |
 |---|---|
-| 所有 SerpApi 搜索 | `serp_no_cache` 强制刷新，重复搜索可能额外计费。`serp_zero_trace` 仅限 Cloud 和 Enterprise，仅适用于搜索。联网 TI2T 仍需单独[上传图片](https://serpapi.com/image-api)。 |
+| 所有 SerpApi 搜索 | `serp_no_cache` 仅在节点实际执行搜索时绕过 SerpApi 缓存，可能额外消耗额度。`serp_zero_trace` 仅限 Cloud 和 Enterprise，仅适用于搜索。联网 TI2T 仍需单独[上传图片](https://serpapi.com/image-api)。 |
 | [DuckDuckGo](https://serpapi.com/duckduckgo-search-api)、[Light](https://serpapi.com/duckduckgo-light-api) 和图片搜索 | `serp_region` 设置地区（如 `us-en`），`serp_time` 可选最近一天、一周、一月或一年。标准版和 Light 支持 Custom，`serp_date_range` 格式为 `2024-01-01..2024-12-31`。 |
 | 标准版和图片搜索 | `serp_safe` 设置安全搜索，`serp_start` 指定跳过的结果数。只请求一页。 |
 | [图片搜索](https://serpapi.com/duckduckgo-images-api) | `image_size`、`image_color`、`image_type`、`image_layout`、`image_license` 和 `hide_ai_images` 在下载前生效。授权选择 Any 表示所有知识共享许可，Default 表示不过滤。请在原网站确认授权。 |
@@ -155,6 +155,10 @@ SerpApi 的 DuckDuckGo 标准版及图片搜索会收到相应筛选参数。Lig
 ### Live Search Agent
 
 连接 `model_config` 和 `search_settings`。输入问题 `prompt`，也可以连接图片批次 `image`。留空 `role` 时，模型作为通用研究助手回答问题。也可以填写特定主题或读者的额外要求。
+
+**复用搜索结果**　保持 API Loader 的种子或其上游种子为 `fixed`。输入和上游节点未变化且缓存仍然可用时，ComfyUI 会复用全部输出。只修改下游节点不会重新调用模型或搜索服务。若只想让图片生成结果随机变化，请为采样器使用独立的种子。
+
+**重新搜索**　使用新的种子值，或修改问题或搜索设置。节点作为文本返回的错误信息也可能被缓存，遇到这种情况可用同样的方法重试。`serp_no_cache` 只影响 SerpApi。重启 ComfyUI、禁用缓存或缓存被清除后，节点可能再次运行。
 
 | 输出 | 内容 |
 |---|---|

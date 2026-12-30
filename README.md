@@ -83,7 +83,7 @@ These checks can add up to three model calls per run. Online TI2T uses one addit
 
 In a two-image test, the vision model chose the second image and wrote *brightly colored striped bark tree identification* for Lens. Three matches suggested rainbow eucalyptus. The model then wrote *Rainbow Eucalyptus bark features* for the selected DuckDuckGo backend. Treat a visual match as a clue and check the cited pages before relying on an identification.
 
-**TI2T can use one SerpApi credit for Lens and a second if you choose a SerpApi text backend**, including on reruns. The node resizes and JPEG-encodes the upload copy if needed to fit the [SerpApi upload limit](https://serpapi.com/image-api) and passes its temporary ID to [Google Lens](https://serpapi.com/google-lens-api). The model receives the question followed by the Lens matches and always generates a text query for TI2T, even when `optimize_query` is off. The final answer uses the matches and the second search’s snippets and page excerpts. An upload or Lens request failure stops the run. If Lens finds no matches, the text search still runs. If only Lens produces usable evidence, the answer includes a warning.
+**TI2T can use one SerpApi credit for Lens and a second if you choose a SerpApi text backend**. A ComfyUI cache hit uses no search credits. The node resizes and JPEG-encodes the upload copy if needed to fit the [SerpApi upload limit](https://serpapi.com/image-api) and passes its temporary ID to [Google Lens](https://serpapi.com/google-lens-api). The model receives the question followed by the Lens matches and always generates a text query for TI2T, even when `optimize_query` is off. The final answer uses the matches and the second search’s snippets and page excerpts. An upload or Lens request failure stops the run. If Lens finds no matches, the text search still runs. If only Lens produces usable evidence, the answer includes a warning.
 
 ## Return a batch of images
 
@@ -146,7 +146,7 @@ The node sends only filters supported by the active search stage. Direct DuckDuc
 
 | Stage | Options |
 |---|---|
-| All SerpApi searches | `serp_no_cache` requests fresh results and can use extra credits on reruns. `serp_zero_trace` requires Cloud or Enterprise and covers searches only. The separate [image upload](https://serpapi.com/image-api) still occurs in online TI2T. |
+| All SerpApi searches | `serp_no_cache` bypasses SerpApi’s cache when the agent actually runs and may use extra credits. `serp_zero_trace` requires Cloud or Enterprise and covers searches only. The separate [image upload](https://serpapi.com/image-api) still occurs in online TI2T. |
 | [DuckDuckGo](https://serpapi.com/duckduckgo-search-api), [Light](https://serpapi.com/duckduckgo-light-api) and Images | `serp_region` accepts a region such as `us-en`. `serp_time` filters by day, week, month or year. For standard and Light, choose Custom and enter `serp_date_range` as `2024-01-01..2024-12-31`. |
 | Standard DuckDuckGo and Images | `serp_safe` adjusts Safe Search and `serp_start` skips a number of results. Each run requests a single page. |
 | [DuckDuckGo Images](https://serpapi.com/duckduckgo-images-api) | `image_size`, `image_color`, `image_type`, `image_layout`, `image_license` and `hide_ai_images` filter results before downloading. The license value `Any` means all Creative Commons. Choose Default for no license filter. Verify reuse rights at the original page. |
@@ -155,6 +155,10 @@ The node sends only filters supported by the active search stage. Direct DuckDuc
 ### Live Search Agent
 
 Connect `model_config` and `search_settings`. Supply a `prompt` and optionally an `image` batch. Leave `role` blank for a general research agent, or add guidance for a particular topic or audience.
+
+**Reuse results.** Keep the API Loader seed (or its connected seed) fixed. While the inputs and upstream nodes stay unchanged and the result remains cached, ComfyUI reuses all outputs. Editing only a downstream node costs no extra model calls or searches. Give the sampler its own seed if you want to randomize image generation independently.
+
+**Refresh a search.** Choose a new seed value or change the prompt or settings. This also lets you retry an error returned as answer text, which ComfyUI can cache. `serp_no_cache` only affects SerpApi. Restarting ComfyUI, disabling caching or evicting the result can cause another run.
 
 | Output | What to inspect |
 |---|---|
