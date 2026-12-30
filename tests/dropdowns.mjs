@@ -43,11 +43,11 @@ class Loader {
 }
 extension.beforeRegisterNodeDef(Loader, {name: "LiveSearch_API_Loader",
     input: {required: {provider: [[], {live_search_models: catalog}]},
-    optional: {seed: ["INT", {control_after_generate: true}]}}});
+    optional: {seed: ["INT", {control_after_generate: "fixed"}]}}});
 const oldLoader = {type: "LiveSearch_API_Loader", widgets_values:
     [ollama, "t", "v", "", "", 0.7, 60000, 240, -1, "default", "inherit", 50000, "0s", 20, 0.95]};
 const modern = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values]};
-modern.widgets_values[8] = 17;
+modern.widgets_values[8] = 2 ** 50 - 17;
 modern.widgets_values.splice(9, 0, "increment");
 const previous = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values.slice(0, 8), null]};
 const before = structuredClone([modern, previous]);
