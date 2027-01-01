@@ -5,7 +5,16 @@ const ollama = "Ollama (Local)";
 const refreshNode = Symbol("refreshLiveSearch");
 const seedModes = new Set(["fixed", "increment", "decrement", "randomize"]);
 let hasSeedControl = false;
+let samplers = [];
 const normalize = url => url.trim().replace(/\/+$/, "").replace(/\/(?:v1(?:\/chat\/completions)?|api(?:\/chat|\/tags|\/show)?)$/, "");
+
+function replaceLegacySampler(values, key, spec) {
+    const value = values?.[key];
+    // The old widgets reserved [min - 1, min) for "leave unset". Negative penalties can be valid.
+    if (typeof value === "number" && value >= spec.min - 1 && value < spec.min) {
+        values[key] = spec.default;
+    }
+}
 
 function setup(node, catalog) {
     const widget = name => node.widgets.find(w => w.name === name);
@@ -53,6 +62,7 @@ function setup(node, catalog) {
     }
     async function refresh(preserve) {
         const current = ++generation;
+        for (const {name, spec} of samplers) replaceLegacySampler(widget(name), "value", spec);
         const config = catalog[provider.value];
         if (!config) return;
         thinking = {};
@@ -140,6 +150,11 @@ app.registerExtension({
                         named.control_after_generate = values?.[9] ?? mode;
                     }
                 }
+                for (const {name, index, spec} of samplers) {
+                    if (Array.isArray(values)) replaceLegacySampler(values, index, spec);
+                    else replaceLegacySampler(values, name, spec);
+                    replaceLegacySampler(node.widgets_values_named, name, spec);
+                }
             }
             if (node.type !== "LiveSearch_Settings") continue;
             if (Array.isArray(values) && values[6] === oldBackend) values[6] = light;
@@ -151,6 +166,11 @@ app.registerExtension({
     beforeRegisterNodeDef(type, data) {
         if (data.name !== "LiveSearch_API_Loader") return;
         hasSeedControl = Boolean(data.input.optional?.seed?.[1]?.control_after_generate);
+        // The extra seed-control widget precedes all sampler values in positional saves.
+        const fields = {...data.input.required, ...data.input.optional};
+        samplers = Object.entries(fields).map(([name, [, spec]], index) => ({
+            name, index: index + Number(hasSeedControl), spec,
+        })).filter(({spec}) => spec?.live_search_sampler);
         const catalog = data.input.required.provider[1].live_search_models;
         const proto = type.prototype;
         const { onNodeCreated, onConfigure, getExtraMenuOptions } = proto;

@@ -31,6 +31,115 @@ def response(data):
     return Mock(status_code=200, json=lambda: data)
 
 
+@patch.dict(os.environ, {"LIVE_SEARCH_OLLAMA_URL": "http://localhost:11434"})
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        self.node = package.NODE_CLASS_MAPPINGS["LiveSearch_Chat"]()
+
+    def test_chat_node_interface(self):
+        fields = self.node.INPUT_TYPES()
+        self.assertEqual(set(fields["required"]), {"model_config", "prompt"})
+        self.assertEqual(set(fields["optional"]), {"image", "system_message"})
+        self.assertEqual(fields["required"]["model_config"], loader.LiveSearch_API_Loader.RETURN_TYPES)
+        self.assertEqual(fields["optional"]["image"][0], "IMAGE")
+        for field in (fields["required"]["prompt"], fields["optional"]["system_message"]):
+            self.assertEqual(field[0], "STRING")
+            self.assertTrue(field[1]["multiline"])
+            self.assertFalse(field[1]["dynamicPrompts"])
+        self.assertEqual(self.node.RETURN_TYPES, ("STRING",))
+        self.assertEqual(self.node.RETURN_NAMES, ("reply",))
+
+    @patch.object(agent, "review_action", side_effect=AssertionError("Unexpected search review"))
+    @patch.object(loader.requests.Session, "post")
+    def test_text_chat_forwards_only_supplied_messages(self, post, review):
+        config, = loader.LiveSearch_API_Loader().load_api(
+            loader.OLLAMA, "text", "No VLM models available", seed=2**50, num_ctx=8192,
+            temperature=0.25, max_tokens=300, reasoning_effort="off", keep_alive="1m")
+        prompt = 'Keep {braces|and variables}.\nSecond line.'
+        system = "Use short sentences.\nUse my exact names."
+        for instructions in (system, "  "):
+            post.reset_mock()
+            post.side_effect = [response({"capabilities": ["completion"]}),
+                                response({"message": {"content": "Reply", "thinking": "notes"}})]
+            self.assertEqual(self.node.chat(config, prompt, system_message=instructions), ("Reply",))
+            show, chat = post.call_args_list
+            self.assertEqual(show.kwargs["json"], {"model": "text"})
+            self.assertEqual(chat.args[0], "http://localhost:11434/api/chat")
+            payload = chat.kwargs["json"]
+            expected = [{"role": "user", "content": prompt}]
+            if instructions.strip():
+                expected.insert(0, {"role": "system", "content": instructions})
+            self.assertEqual(payload["messages"], expected)
+            self.assertEqual(payload["model"], "text")
+            self.assertIs(payload["think"], False)
+            self.assertEqual(payload["keep_alive"], "1m")
+            self.assertEqual(payload["options"], dict(seed=2**50, num_ctx=8192, temperature=0.25, num_predict=300))
+            self.assertNotIn("format", payload)
+        self.assertNotIn("model", config)
+        review.assert_not_called()
+
+    @patch.object(loader.requests.Session, "post")
+    def test_vision_chat_uses_whole_batch_and_vision_settings(self, post):
+        config, = loader.LiveSearch_API_Loader().load_api(
+            loader.OLLAMA, "text", "vision", reasoning_effort="off", vision_reasoning_effort="high")
+        post.side_effect = [response({"capabilities": ["completion", "vision", "thinking"]}),
+                            response({"message": {"content": "Black then white"}})]
+        batch = torch.stack((torch.zeros(5, 6, 3), torch.ones(5, 6, 3)))
+        self.assertEqual(self.node.chat(config, "Colors?", batch, "Be precise."), ("Black then white",))
+        show, chat = post.call_args_list
+        self.assertEqual(show.kwargs["json"], {"model": "vision"})
+        payload = chat.kwargs["json"]
+        self.assertEqual((payload["model"], payload["think"]), ("vision", "high"))
+        system, user = payload["messages"]
+        self.assertEqual(system, {"role": "system", "content": "Be precise."})
+        self.assertEqual(user["content"], "Colors?")
+        pixels = [images.Image.open(io.BytesIO(base64.b64decode(raw))).getpixel((0, 0)) for raw in user["images"]]
+        self.assertEqual(pixels, [(0, 0, 0), (255, 255, 255)])
+
+    @patch.object(loader.requests.Session, "post")
+    def test_chat_rejects_bad_inputs_before_inference(self, post):
+        config, = loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "text", "No VLM models available")
+        photo = torch.zeros(1, 8, 8, 3)
+        with self.assertRaisesRegex(ValueError, "prompt"):
+            self.node.chat(config, " ")
+        with self.assertRaisesRegex(ValueError, "TI2T"):
+            self.node.chat(config, "Describe", photo)
+        with self.assertRaisesRegex(ValueError, "API Key"):
+            self.node.chat(dict(config, provider="OpenAI", api_key=""), "Hello")
+        post.assert_not_called()
+        post.return_value = response({"capabilities": ["completion"]})
+        with self.assertRaisesRegex(ValueError, "vision"):
+            self.node.chat(dict(config, ti2t_model="text"), "Describe", photo)
+        post.assert_called_once()
+        self.assertTrue(post.call_args.args[0].endswith("/api/show"))
+
+    @patch.object(loader.requests.Session, "post")
+    def test_chat_provider_errors_are_not_replies(self, post):
+        config, = loader.LiveSearch_API_Loader().load_api(
+            "Custom", "text", "vision", base_url="https://chat.test/v1", api_key="private-value")
+        post.return_value = Mock(status_code=401, json=lambda: {"error": "Invalid private-value"})
+        with self.assertRaisesRegex(package.llm_client.ModelRequestError, "HTTP 401") as failed:
+            self.node.chat(config, "Hello")
+        self.assertNotIn("private-value", str(failed.exception))
+        post.return_value = response({"choices": [{"message": {"content": "Error: example text"}}]})
+        self.assertEqual(self.node.chat(config, "Write an example error."), ("Error: example text",))
+        post.return_value = response({"choices": [{"message": {"content": ""}}]})
+        with self.assertRaisesRegex(package.llm_client.ModelRequestError, "Empty model answer"):
+            self.node.chat(config, "Hello")
+        # Research retains its existing string error interface.
+        self.assertIn("Empty model answer", agent.LLMClient.chat_completion(dict(config, model="text"), []))
+
+    @patch.object(loader.requests.Session, "post")
+    def test_image_only_chat_without_system_message(self, post):
+        config, = loader.LiveSearch_API_Loader().load_api(loader.OLLAMA, "text", "vision")
+        post.side_effect = [response({"capabilities": ["completion", "vision"]}),
+                            response({"message": {"content": "Blue"}})]
+        result = self.node.chat(config, "", torch.tensor([0., 0., 1.]).expand(1, 8, 8, 3))
+        self.assertEqual(result, ("Blue",))
+        user, = post.call_args.kwargs["json"]["messages"]
+        self.assertEqual((user["role"], user["content"], len(user["images"])), ("user", "", 1))
+
+
 class LiveSearchTests(unittest.TestCase):
     def setUp(self):
         checks = patch.object(agent, "check_ollama_model")
@@ -192,6 +301,65 @@ class LiveSearchTests(unittest.TestCase):
         self.assertEqual(len(user["images"]), 5)
         for detail in ("Rainbow eucalyptus", "Independent description", "Candidate 1 (attachment 3)"):
             self.assertIn(detail, user["content"])
+
+    @patch.object(agent.SearchTool, "fetch_url_content", return_value="")
+    @patch.object(images, "_download", return_value=images.Image.new("RGB", (64, 32), "red"))
+    @patch.object(agent.SearchTool, "search_serpapi")
+    @patch.object(agent.LLMClient, "chat_completion")
+    def test_pass_through_appends_all_inputs_after_selected_images(self, chat, search, download, fetch):
+        search.return_value = [{"url": "https://page.test/", "title": "Tree", "summary": "",
+                                "original": "https://img.test/tree.jpg"}]
+        chat.return_value = '{"answer":"Tree","selected":[{"id":1,"description":"Red"}]}'
+        inputs = torch.stack([torch.full((8, 8, 3), v) for v in (0.12345, 0.75)])
+        original = inputs.clone()
+        cls = package.LiveSearch_Settings
+        fields = cls.INPUT_TYPES()["optional"]
+        self.assertEqual(list(fields)[-1], "pass_through_images")
+        kind, spec = fields["pass_through_images"]
+        self.assertEqual((kind, spec["default"]), ("BOOLEAN", False))
+        args = ("T2T", True, 1, "English", False)
+        options = dict(search_backend=IMAGES, image_megapixels=0, max_output_images=1)
+        default, = cls().load_settings(*args, **options)
+        enabled, = cls().load_settings(*args, **options, pass_through_images=True)
+        baseline = self.node.process_search("tree", self.config, default, inputs)
+        mixed = self.node.process_search("tree", self.config, enabled, inputs)
+        self.assertEqual(mixed[:3] + mixed[4:], baseline[:3] + baseline[4:])
+        self.assertEqual(json.loads(mixed[5])[0]["batch_index"], 0)
+        self.assertEqual(baseline[3].shape, (1, 32, 64, 3))
+        self.assertEqual(mixed[3].shape, (3, 32, 64, 3))
+        self.assertTrue(torch.equal(mixed[3][:1], baseline[3]))
+        self.assertFalse(mixed[3][1:, :, :16].any())
+        torch.testing.assert_close(mixed[3][1:, 16, 32], inputs[:, 0, 0])
+        self.assertTrue(torch.equal(inputs, original))
+        self.assertEqual((chat.call_count, search.call_count), (2, 2))
+        self.assertEqual(chat.call_args_list[0], chat.call_args_list[1])
+        self.assertEqual(search.call_args_list[0], search.call_args_list[1])
+        no_inputs = self.node.process_search("tree", self.config, enabled)
+        self.assertTrue(torch.equal(no_inputs[3], baseline[3]))
+        chat.return_value = '{"answer":"No match","selected":[]}'
+        empty = self.node.process_search("tree", self.config, enabled, inputs)
+        self.assertIs(empty[3], inputs)
+        self.assertEqual(empty[4:], ("", "[]"))
+
+    @patch.object(agent.SearchTool, "fetch_url_content", return_value="")
+    @patch.object(agent.SearchTool, "search_duckduckgo", return_value=[])
+    @patch.object(agent.LLMClient, "chat_completion", return_value="Answer")
+    def test_pass_through_offline_text_and_no_hits(self, chat, search, fetch):
+        inputs = torch.rand(2, 11, 17, 3)
+        offline = dict(enable_web_search=False, mode="TI2T")
+        self.assertFalse(torch.is_tensor(self.node.process_search("tree", self.config, offline, inputs)[3]))
+        passed = self.node.process_search("tree", self.config, dict(offline, pass_through_images=True), inputs)
+        self.assertIs(passed[3], inputs)
+        search.assert_not_called()
+        settings = dict(pass_through_images=True)
+        empty = self.node.process_search("tree", self.config, settings, inputs)
+        self.assertIs(empty[3], inputs)
+        self.assertIn("No usable search results", empty[0])
+        search.return_value = [{"url": "https://page.test/", "title": "Tree", "summary": "Text"}]
+        text = self.node.process_search("tree", self.config, settings, inputs)
+        self.assertEqual(text[:3], ("Answer", "https://page.test/", "tree"))
+        self.assertIs(text[3], inputs)
+        self.assertFalse(torch.is_tensor(self.node.process_search("tree", self.config, settings)[3]))
 
     @patch.object(agent.SearchTool, "fetch_url_content", return_value="")
     @patch.object(images, "_download", return_value=images.Image.new("RGB", (100, 50)))
@@ -419,7 +587,7 @@ class LiveSearchTests(unittest.TestCase):
         for model, temp in (("claude-sonnet-4-5", 0.25), ("claude-opus-4-1-20250805", 0.25),
                             ("claude-haiku-4-5", 0.25), ("claude-sonnet-4-6", 0.25),
                             ("claude-opus-4-7", None), ("claude-mythos-preview", None)):
-            messages = self.node._messages("Role", "Question", ["encoded"])
+            messages = agent.build_messages("Role", "Question", ["encoded"])
             self.assertEqual(agent.LLMClient.chat_completion(dict(config, model=model), messages), "OK")
             payload = post.call_args.kwargs["json"]
             self.assertEqual(payload["system"], "Role")
@@ -540,10 +708,54 @@ class LiveSearchTests(unittest.TestCase):
         extract = agent.LLMClient._ollama_answer
         for prefix in ("<think>scratch</think>", "scratch\n</think>", "scratch\r\n</think>\r\n"):
             self.assertEqual(extract({"content": prefix + "\nAnswer"}), "Answer")
-        self.assertTrue(extract({"content": "<think>unfinished"}).startswith("Error:"))
+        with self.assertRaisesRegex(package.llm_client.ModelRequestError, "stopped before the answer"):
+            extract({"content": "<think>unfinished"})
         self.assertEqual(extract({"content": "scratch.</think>Answer"}), "Answer")
         self.assertEqual(extract({"content": "The marker is </think>."}), "The marker is </think>.")
         self.assertEqual(extract({"content": '{"answer":"</think>"}'}), '{"answer":"</think>"}')
+
+    @patch.object(agent.requests.Session, "post")
+    def test_new_loader_defaults_reach_ollama(self, post):
+        cls = loader.LiveSearch_API_Loader
+        fields = cls.INPUT_TYPES()
+        required, optional = fields["required"], fields["optional"]
+        self.assertEqual(required["provider"][1]["default"], loader.OLLAMA)
+        self.assertEqual(required["t2t_model"][1]["default"], "No T2T models available")
+        self.assertEqual(required["ti2t_model"][1]["default"], "No VLM models available")
+        expected = dict(top_k=40, top_p=0.9, min_p=0.0, repeat_penalty=1.0, repeat_last_n=64,
+                        presence_penalty=0.0, frequency_penalty=0.0)
+        defaults = {k: spec["default"] for k, (_, spec) in optional.items() if spec.get("live_search_sampler")}
+        self.assertEqual(defaults, expected)
+        for name, value in defaults.items():
+            spec = optional[name][1]
+            self.assertLessEqual(spec["min"], value)
+            self.assertLessEqual(value, spec["max"])
+            self.assertEqual(spec["min"], -2 if name in ("presence_penalty", "frequency_penalty") else 0)
+        config, = cls().load_api(loader.OLLAMA, "text", "vision", **defaults)
+        post.return_value = response({"message": {"content": "Answer"}})
+        self.node.process_search("question", config, {"enable_web_search": False})
+        self.assertEqual(post.call_args.kwargs["json"]["options"], dict(expected, temperature=0.7, num_predict=2048))
+        custom, = cls().load_api("Custom", "text", "vision", base_url="https://chat.test", **defaults)
+        self.assertNotIn("ollama_options", custom)
+
+    def test_sampler_legacy_api_and_linked_values(self):
+        cls = loader.LiveSearch_API_Loader
+        old = dict(top_k=-1, top_p=-1, min_p=-1, repeat_penalty=-1, repeat_last_n=-1,
+                   presence_penalty=-3, frequency_penalty=-3)
+        self.assertIs(cls.VALIDATE_INPUTS(**old), True)
+        config, = cls().load_api(loader.OLLAMA, "text", "vision", **old)
+        self.assertEqual(config["ollama_options"], {})
+        custom = dict(old, top_k=0, repeat_last_n=0, presence_penalty=-2, frequency_penalty=-1)
+        config, = cls().load_api(loader.OLLAMA, "text", "vision", **custom)
+        self.assertEqual(config["ollama_options"], dict(top_k=0, repeat_last_n=0, presence_penalty=-2, frequency_penalty=-1))
+        self.assertIs(cls.VALIDATE_INPUTS(top_k=None, top_p=None), True)
+        for key, value in (("top_k", 1.5), ("top_p", float("nan")), ("min_p", 2),
+                           ("repeat_penalty", float("inf")), ("repeat_last_n", -2),
+                           ("presence_penalty", -4), ("frequency_penalty", True)):
+            with self.subTest(key=key):
+                self.assertIn(key, cls.VALIDATE_INPUTS(**{key: value}))
+                with self.assertRaisesRegex(ValueError, key):
+                    cls().load_api(loader.OLLAMA, "text", "vision", **{key: value})
 
     @patch.object(agent.requests.Session, "post")
     def test_native_sampling_and_thinking(self, post):
@@ -642,6 +854,27 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(torch.is_tensor(result[3]))
         self.assertEqual(result[4:], ("", "[]"))
 
+    def test_passthrough_never_expands_provider_uploads_or_returns_unreviewed_inputs(self):
+        config = dict(self.config, provider="Custom")
+        settings = dict(pass_through_images=True, mode="T2T")
+        for online in (True, False):
+            with self.assertRaisesRegex(ValueError, "pass_through_images"):
+                self.node.process_search("test", config, dict(settings, enable_web_search=online), self.photo)
+        settings.update(mode="TI2T", enable_web_search=False)
+        for batch in (self.photo.repeat(2, 1, 1, 1), [self.photo, self.photo]):
+            with self.assertRaisesRegex(ValueError, "pass_through_images"):
+                self.node.process_search("test", config, settings, batch)
+        self.chat.assert_not_called()
+        self.lens.assert_not_called()
+        self.search.assert_not_called()
+        self.direct.assert_not_called()
+        self.chat.side_effect = ["Answer", self.allow, "Answer", self.block]
+        result = self.node.process_search("test", config, settings, self.photo)
+        self.assertIs(result[3], self.photo)
+        review_parts = self.chat.call_args.args[1][-1]["content"]
+        self.assertEqual([part["type"] for part in review_parts], ["text", "image_url"])
+        self.check_stopped(self.node.process_search("test", config, settings, self.photo))
+
     def test_native_seed_range_and_removal_of_duplicate_node(self):
         kind, spec = loader.LiveSearch_API_Loader.INPUT_TYPES()["optional"]["seed"]
         self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", "fixed", 1))
@@ -723,7 +956,7 @@ class PolicyTests(unittest.TestCase):
         self.chat.reset_mock()
         self.chat.side_effect = ['{"image_number":2}', self.allow, "tree", self.allow]
         self.node.process_search("tree", config, settings, batch)
-        self.lens.assert_called_once_with(self.node._encode_images(batch, batch=True)[1], 3, None,
+        self.lens.assert_called_once_with(agent.encode_images(batch, batch=True)[1], 3, None,
                                           options={"type": "exact_matches"})
         plan, review, optimizer, _ = self.chat.call_args_list
         self.assertEqual(plan.args[0]["response_schema"]["required"], ["image_number"])
@@ -771,7 +1004,7 @@ class PolicyTests(unittest.TestCase):
                                              ("Off", "approved", "-2", "off")):
             self.chat.reset_mock()
             self.chat.side_effect = [TREE_PLAN, self.allow, "tree", self.allow, answer, self.block]
-            settings = dict(self.settings, serp_safe=level, image_megapixels=0)
+            settings = dict(self.settings, serp_safe=level, image_megapixels=0, pass_through_images=True)
             result = self.node.process_search("test", self.config, settings, self.photo, "CUSTOM_ROLE")
             self.check_stopped(result)
             self.assertEqual(self.lens.call_args.kwargs["options"].get("safe"), lens_safe)
@@ -901,7 +1134,7 @@ class SerpApiTests(unittest.TestCase):
     def test_exact_matches_and_search_only_options(self, get, key):
         get.side_effect = [io.BytesIO(b'{"image_id":"temp-id"}'), io.BytesIO(
             b'{"exact_matches":[{"link":"https://a.test/","title":"Tree"}]}')]
-        image, = agent.LiveSearch_Agent._encode_images(torch.zeros(1, 4, 5, 3), batch=True)
+        image, = agent.encode_images(torch.zeros(1, 4, 5, 3), batch=True)
         options = package.search_settings.serp_options(
             {"lens_type": "exact_matches", "lens_language": "en", "serp_no_cache": True}, "google_lens")
         self.assertEqual(agent.SearchTool.search_lens(image, 3, options=options)[0]["title"], "Tree")
@@ -914,7 +1147,7 @@ class SerpApiTests(unittest.TestCase):
     def test_upload_and_visual_matches(self, get, key):
         get.side_effect = [io.BytesIO(b'{"image_id":"temp-id"}'), io.BytesIO(
             b'{"visual_matches":[{"link":"https://a.test/","title":"Tree"},{"link":"file:///no"}]}')]
-        image, = agent.LiveSearch_Agent._encode_images(torch.zeros(1, 4, 5, 3), batch=True)
+        image, = agent.encode_images(torch.zeros(1, 4, 5, 3), batch=True)
         results = agent.SearchTool.search_lens(image, 3)
         self.assertEqual([r["title"] for r in results], ["Tree"])
         upload, lookup = [c.args[0] for c in get.call_args_list]
@@ -927,7 +1160,7 @@ class SerpApiTests(unittest.TestCase):
                           "engine": ["google_lens"], "api_key": ["test-secret"]})
 
     def test_upload_size_and_bad_response(self, get, key):
-        image, = agent.LiveSearch_Agent._encode_images(torch.rand(1, 1024, 1024, 3), batch=True)
+        image, = agent.encode_images(torch.rand(1, 1024, 1024, 3), batch=True)
         _, raw, mime = agent.SearchTool._lens_upload(image)
         self.assertEqual(mime, "image/jpeg")
         self.assertLessEqual(len(raw), 500_000)
@@ -990,6 +1223,25 @@ class SerpApiTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_pass_through_center_crop_order_alpha_and_precision(self):
+        selected = torch.rand(2, 8, 8, 3)
+        same_size = torch.rand(1, 8, 8, 3)
+        wide = torch.zeros(8, 16, 4)
+        wide[:, 4:12] = torch.tensor([0.1, 0.2, 0.3, 0.4])
+        mixed = images.append_input_images(selected, [same_size, wide], "center crop")
+        self.assertEqual(mixed.shape, (4, 8, 8, 4))
+        self.assertTrue(torch.equal(mixed[:2, ..., :3], selected))
+        self.assertTrue(torch.equal(mixed[2, ..., :3], same_size[0]))
+        self.assertTrue((mixed[:3, ..., 3] == 1).all())
+        self.assertTrue(torch.equal(mixed[3], wide[:, 4:12]))
+        grayscale = torch.rand(5, 7)
+        rgb = images.append_input_images(None, grayscale, "pad")
+        self.assertTrue(torch.equal(rgb, grayscale[None, ..., None].expand(1, 5, 7, 3)))
+        gray_alpha = torch.stack((grayscale, 1 - grayscale), dim=-1)
+        rgba = images.append_input_images(None, gray_alpha, "pad")
+        self.assertTrue(torch.equal(rgba[..., :3], rgb))
+        self.assertTrue(torch.equal(rgba[0, ..., 3], 1 - grayscale))
+
     def test_blocked_image_and_page_reads_aborted_at_deadline(self):
         for mime in ("image/png", "text/plain"):
             with self.subTest(mime=mime):

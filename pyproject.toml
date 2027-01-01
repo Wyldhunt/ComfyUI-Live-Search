@@ -27,6 +27,11 @@ class_name = "LiveSearch_API_Loader"
 display_name = "🔑 Live Search API Loader"
 
 [[tool.comfy.node]]
+id = "LiveSearch_Chat"
+class_name = "LiveSearch_Chat"
+display_name = "💬 Live Search Chat"
+
+[[tool.comfy.node]]
 id = "LiveSearch_Settings"
 class_name = "LiveSearch_Settings"
 display_name = "⚙️ Live Search Settings"

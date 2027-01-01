@@ -169,12 +169,19 @@ class LiveSearch_Settings:
                 "image_candidates": ("INT", {"default": 0, "min": 0, "max": 12,
                                              "tooltip": "Images to evaluate. 0 follows num_results. More previews use more context."}),
                 "max_output_images": ("INT", {"default": 3, "min": 1, "max": 10,
-                                              "tooltip": "Maximum images to return. The model may choose fewer or none."}),
+                                              "tooltip": "Maximum search images to return. Input images do not count toward this limit."}),
                 "image_megapixels": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 4.0, "step": 0.01,
                                                "tooltip": "Target per image, using the first selection's aspect ratio. 0 keeps legacy sizing."}),
                 "image_fit": (["pad", "center crop"], {"default": "pad",
                               "tooltip": "Fit later images to the first. Pad keeps the entire photo. Center crop fills the frame."}),
                 **SERP_INPUTS,
+                # Append new widgets after existing ones to preserve positional workflows.
+                "pass_through_images": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Append all input images after the selected search images, using image_fit "
+                               "to match their size. With no selections, pass through the original batch. "
+                               "Requires a provider and mode that review every input image.",
+                }),
             }
         }
 
@@ -197,7 +204,7 @@ class LiveSearch_Settings:
 
     def load_settings(self, mode, enable_web_search, num_results, output_language, optimize_query,
                       proxy="", search_backend=DIRECT, image_candidates=0, max_output_images=3,
-                      image_megapixels=1.0, image_fit="pad", **filters):
+                      image_megapixels=1.0, image_fit="pad", pass_through_images=False, **filters):
         """
         Load search settings
         Returns a settings dict that can be passed to the search agent
@@ -216,6 +223,7 @@ class LiveSearch_Settings:
             "max_output_images": max_output_images,
             "image_megapixels": image_megapixels,
             "image_fit": image_fit,
+            "pass_through_images": pass_through_images,
             **{key: value for key, value in filters.items() if key in SERP_INPUTS},
         }
 

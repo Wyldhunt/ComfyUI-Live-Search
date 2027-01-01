@@ -257,21 +257,41 @@ OLLAMA = "Ollama (Local)"
 _discovery_lock = threading.Lock()
 _capability_cache = {}
 EFFORTS = ["default", "off", "on", "low", "medium", "high", "xhigh", "max"]
+# Generic Ollama baselines for new widgets, independent of the installed Modelfile.
+# Each entry specifies type, default, minimum, maximum, step and help text.
 SAMPLERS = {
-    "top_k": ("INT", 0, 1000, 1, "Number of likely tokens to consider."),
-    "top_p": ("FLOAT", 0, 1, 0.01, "Cumulative probability cutoff."),
-    "min_p": ("FLOAT", 0, 1, 0.01, "Minimum probability relative to the most likely token."),
-    "repeat_penalty": ("FLOAT", 0, 3, 0.01, "Penalty for repetition. 1 disables it."),
-    "repeat_last_n": ("INT", 0, 131072, 1, "Tokens checked for repetition. 0 disables the check."),
-    "presence_penalty": ("FLOAT", -2, 2, 0.01, "Penalty for tokens that already appeared."),
-    "frequency_penalty": ("FLOAT", -2, 2, 0.01, "Penalty proportional to token frequency."),
+    "top_k": ("INT", 40, 0, 1000, 1, "Number of likely tokens to consider."),
+    "top_p": ("FLOAT", 0.9, 0, 1, 0.01, "Cumulative probability cutoff."),
+    "min_p": ("FLOAT", 0.0, 0, 1, 0.01, "Minimum probability relative to the most likely token."),
+    "repeat_penalty": ("FLOAT", 1.0, 0, 3, 0.01, "Penalty for repetition. 1 disables it."),
+    "repeat_last_n": ("INT", 64, 0, 131072, 1, "Tokens checked for repetition. 0 disables the check."),
+    "presence_penalty": ("FLOAT", 0.0, -2, 2, 0.01, "Penalty for tokens that already appeared. 0 is neutral."),
+    "frequency_penalty": ("FLOAT", 0.0, -2, 2, 0.01, "Penalty proportional to token frequency. 0 is neutral."),
 }
 
 
-def _sampler_input(kind, minimum, maximum, step, hint):
-    default = minimum - 1
-    return kind, {"default": default, "min": default, "max": maximum, "step": step, "advanced": True,
-                  "tooltip": f"Ollama only. {hint} Below {minimum} keeps the model setting."}
+def _sampler_input(kind, default, minimum, maximum, step, hint):
+    return kind, {"default": default, "min": minimum, "max": maximum, "step": step, "advanced": True,
+                  "live_search_sampler": True, "tooltip": f"Ollama only. {hint} Default: {default}."}
+
+
+def _sampling_options(values):
+    options = {}
+    for name, (kind, _, minimum, maximum, *_) in SAMPLERS.items():
+        if name not in values:
+            continue
+        value = values[name]
+        if kind == "INT" and type(value) is not int:
+            raise ValueError(f"{name} must be an integer.")
+        if type(value) not in (int, float):
+            raise ValueError(f"{name} must be a number.")
+        # Older API prompts used the interval just below the minimum to defer to the model.
+        if minimum - 1 <= value < minimum:
+            continue
+        if not minimum <= value <= maximum:
+            raise ValueError(f"{name} must be between {minimum} and {maximum}.")
+        options[name] = value
+    return options
 
 
 def _valid_effort(value):
@@ -478,9 +498,9 @@ class LiveSearch_API_Loader:
 
         return {
             "required": {
-                "provider": (providers, {"default": "DeepSeek (Official)", "live_search_models": MODEL_CONFIGS}),
-                "t2t_model": ("COMBO", {"options": unique_t2t_models, "default": "deepseek-chat"}),
-                "ti2t_model": ("COMBO", {"options": unique_ti2t_models, "default": "Qwen/Qwen2.5-VL-72B-Instruct"}),
+                "provider": (providers, {"default": OLLAMA, "live_search_models": MODEL_CONFIGS}),
+                "t2t_model": ("COMBO", {"options": unique_t2t_models, "default": "No T2T models available"}),
+                "ti2t_model": ("COMBO", {"options": unique_ti2t_models, "default": "No VLM models available"}),
             },
             "optional": {
                 "api_key": ("STRING", {"default": "", "placeholder": "Leave empty to use .env or config file"}),
@@ -512,8 +532,17 @@ class LiveSearch_API_Loader:
     CATEGORY = "LiveSearch"
 
     @classmethod
-    def VALIDATE_INPUTS(cls, t2t_model=None, ti2t_model=None, reasoning_effort="default", vision_reasoning_effort="inherit"):
+    def VALIDATE_INPUTS(cls, t2t_model=None, ti2t_model=None, reasoning_effort="default", vision_reasoning_effort="inherit",
+                        top_k=None, top_p=None, min_p=None, repeat_penalty=None, repeat_last_n=None,
+                        presence_penalty=None, frequency_penalty=None):
         # Dynamic model tags need custom validation. ComfyUI only supplies constants here.
+        # Explicit sampler arguments allow legacy API values outside the new widget bounds.
+        values = dict(top_k=top_k, top_p=top_p, min_p=min_p, repeat_penalty=repeat_penalty, repeat_last_n=repeat_last_n,
+                      presence_penalty=presence_penalty, frequency_penalty=frequency_penalty)
+        try:
+            _sampling_options({name: value for name, value in values.items() if value is not None})
+        except ValueError as exc:
+            return str(exc)
         return _selection_error(t2t_model, ti2t_model, reasoning_effort, vision_reasoning_effort,
                                 defer_links=True) or True
 
@@ -551,8 +580,7 @@ class LiveSearch_API_Loader:
         }
 
         if provider == OLLAMA:
-            options = {k: sampling[k] for k, (_, minimum, *_) in SAMPLERS.items()
-                       if k in sampling and sampling[k] >= minimum}
+            options = _sampling_options(sampling)
             if seed is not None:
                 options["seed"] = checked_seed(seed)
             if num_ctx > 0:
