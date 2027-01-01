@@ -22,7 +22,7 @@ import requests
 from bs4 import BeautifulSoup
 from .api_loader import OLLAMA, check_ollama_model, config_manager
 from .search_settings import DIRECT, IMAGE_ENGINE, SERPAPI_ENGINES, serp_options, text_backend
-from .image_results import append_input_images, download_candidates, select_images
+from .image_results import append_input_images, download_candidates, input_batches, select_images
 from .llm_client import LLMClient, build_messages, encode_images, selected_model
 from .fetch_deadline import FetchDeadline
 from .search_policy import content_level, policy_text, query_error, review_action
@@ -504,6 +504,11 @@ class LiveSearch_Agent:
             images = encode_images(image, batch=ollama or online)
         if vision and not images:
             raise ValueError("TI2T requires a valid connected image and Pillow.")
+        passthrough = image is not None and search_settings.get("pass_through_images") is True
+        # Never expand a provider's upload scope to satisfy a local output option.
+        if passthrough and (not images or len(images) != sum(len(b) for b in input_batches(image))):
+            raise ValueError("This provider and mode cannot review every input image. "
+                             "Disable pass_through_images or use a vision-capable Ollama model.")
         proxy = search_settings.get("proxy")
         config = dict(model_config, model=model, model_slot=mode, proxy=proxy)
         if ollama:
@@ -522,7 +527,7 @@ class LiveSearch_Agent:
 
         def completed(answer, sources="", query="", batch=None, metadata=None):
             # Only successful paths pass inputs through. Stopped requests still suppress all images.
-            if image is not None and search_settings.get("pass_through_images") is True:
+            if passthrough:
                 batch = append_input_images(batch, image, search_settings.get("image_fit", "pad"))
             return self._outputs(answer, sources, query, batch, metadata)
 

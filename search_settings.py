@@ -179,7 +179,8 @@ class LiveSearch_Settings:
                 "pass_through_images": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "Append all input images after the selected search images, using image_fit "
-                               "to match their size. With no selections, pass through the original batch.",
+                               "to match their size. With no selections, pass through the original batch. "
+                               "Requires a provider and mode that review every input image.",
                 }),
             }
         }

@@ -854,6 +854,27 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(torch.is_tensor(result[3]))
         self.assertEqual(result[4:], ("", "[]"))
 
+    def test_passthrough_never_expands_provider_uploads_or_returns_unreviewed_inputs(self):
+        config = dict(self.config, provider="Custom")
+        settings = dict(pass_through_images=True, mode="T2T")
+        for online in (True, False):
+            with self.assertRaisesRegex(ValueError, "pass_through_images"):
+                self.node.process_search("test", config, dict(settings, enable_web_search=online), self.photo)
+        settings.update(mode="TI2T", enable_web_search=False)
+        for batch in (self.photo.repeat(2, 1, 1, 1), [self.photo, self.photo]):
+            with self.assertRaisesRegex(ValueError, "pass_through_images"):
+                self.node.process_search("test", config, settings, batch)
+        self.chat.assert_not_called()
+        self.lens.assert_not_called()
+        self.search.assert_not_called()
+        self.direct.assert_not_called()
+        self.chat.side_effect = ["Answer", self.allow, "Answer", self.block]
+        result = self.node.process_search("test", config, settings, self.photo)
+        self.assertIs(result[3], self.photo)
+        review_parts = self.chat.call_args.args[1][-1]["content"]
+        self.assertEqual([part["type"] for part in review_parts], ["text", "image_url"])
+        self.check_stopped(self.node.process_search("test", config, settings, self.photo))
+
     def test_native_seed_range_and_removal_of_duplicate_node(self):
         kind, spec = loader.LiveSearch_API_Loader.INPUT_TYPES()["optional"]["seed"]
         self.assertEqual((kind, spec["control_after_generate"], spec["step"]), ("INT", "fixed", 1))
