@@ -35,15 +35,24 @@ const catalog = {
     [ollama]: {},
     other: {t2t_models: ["text"], ti2t_models: ["vision"]},
 };
+const samplerDefaults = {top_k: 40, top_p: 0.9, min_p: 0, repeat_penalty: 1, repeat_last_n: 64,
+    presence_penalty: 0, frequency_penalty: 0};
+const samplerSpecs = Object.fromEntries(Object.entries(samplerDefaults).map(([name, value]) => [
+    name, ["FLOAT", {default: value, min: ["presence_penalty", "frequency_penalty"].includes(name) ? -2 : 0,
+        live_search_sampler: true}],
+]));
 class Loader {
-    widgets = ["provider", "t2t_model", "ti2t_model", "base_url", "reasoning_effort", "vision_reasoning_effort"]
+    widgets = ["provider", "t2t_model", "ti2t_model", "base_url", "reasoning_effort", "vision_reasoning_effort",
+        ...Object.keys(samplerDefaults)]
         .map(name => ({name, options: {}}));
     addWidget(type, name, value, callback) { return this.button = {name, callback}; }
     setDirtyCanvas() {}
 }
 extension.beforeRegisterNodeDef(Loader, {name: "LiveSearch_API_Loader",
-    input: {required: {provider: [[], {live_search_models: catalog}]},
-    optional: {seed: ["INT", {control_after_generate: "fixed"}]}}});
+    input: {required: {provider: [[], {live_search_models: catalog}], t2t_model: [], ti2t_model: []},
+    optional: {api_key: [], base_url: [], temperature: [], max_tokens: [], timeout: [],
+        seed: ["INT", {control_after_generate: "fixed"}], reasoning_effort: [], vision_reasoning_effort: [],
+        num_ctx: [], keep_alive: [], ...samplerSpecs}}});
 const oldLoader = {type: "LiveSearch_API_Loader", widgets_values:
     [ollama, "t", "v", "", "", 0.7, 60000, 240, -1, "default", "inherit", 50000, "0s", 20, 0.95]};
 const modern = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values]};
@@ -59,6 +68,18 @@ const namedSeed = {type: oldLoader.type, widgets_values_named: {seed: 42}};
 extension.beforeConfigureGraph({nodes: [namedSeed]});
 assert.equal(namedSeed.widgets_values_named.control_after_generate, "fixed");
 assert.deepEqual([modern, previous], before);
+const oldValues = [-1, -1, -1, -1, -1, -3, -1.5];
+const oldNamed = Object.fromEntries(Object.keys(samplerDefaults).map((name, i) => [name, oldValues[i]]));
+const oldSampling = {type: oldLoader.type, widgets_values: [...oldLoader.widgets_values.slice(0, 14), ...oldValues],
+    widgets_values_named: {...oldNamed, top_k: 20, presence_penalty: -1}};
+const namedOnly = {type: oldLoader.type, widgets_values: {...oldNamed}};
+const legacyGraph = {nodes: [oldSampling], definitions: {subgraphs: [{nodes: [namedOnly]}]}};
+extension.beforeConfigureGraph(legacyGraph);
+extension.beforeConfigureGraph(legacyGraph);
+assert.deepEqual(oldSampling.widgets_values.slice(14), [40, 0.9, 0, 1, 64, 0, -1.5]);
+assert.deepEqual(oldSampling.widgets_values_named, {...samplerDefaults, control_after_generate: "randomize", top_k: 20,
+    presence_penalty: -1, frequency_penalty: -1.5});
+assert.deepEqual(namedOnly.widgets_values, {...samplerDefaults, frequency_penalty: -1.5});
 const node = new Loader();
 node.onNodeCreated();
 const [provider, text, vision, base, effort, visionEffort] = node.widgets;
@@ -73,8 +94,10 @@ assert.equal(text.value, "saved:q4");
 assert.equal(vision.value, "saved:vision");
 assert.equal(vision.options.values.length, 3);
 node.onConfigure();
+node.widgets.slice(6).forEach((w, i) => { w.value = oldValues[i]; });
 provider.value = "other";
 provider.callback();
+assert.deepEqual(node.widgets.slice(6).map(w => w.value), [40, 0.9, 0, 1, 64, 0, -1.5]);
 pending.shift()(["stale"]);
 await new Promise(setImmediate);
 assert.equal(text.value, "text");
@@ -147,4 +170,4 @@ node.button.callback();
 await finish(filtered);
 assert.equal(vision.value, "my-manual:vision");
 assert.equal(text.value, "text");
-console.log("Dropdown restore, filtering, stale responses, refresh and provider switching passed.");
+console.log("Dropdown restore, sampling defaults, filtering, refresh and provider switching passed.");

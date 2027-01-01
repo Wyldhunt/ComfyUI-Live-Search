@@ -135,6 +135,78 @@ def download_candidates(results, count, proxy, get_page, megapixels=0):
     return candidates
 
 
+def input_batches(image):
+    """Normalize the agent's supported input layouts to ComfyUI's BHWC layout."""
+    for tensor in image if isinstance(image, (list, tuple)) else (image,):
+        if not hasattr(tensor, "detach") or tensor.ndim not in (2, 3, 4):
+            raise ValueError("Expected a ComfyUI IMAGE tensor or batch.")
+        if tensor.ndim == 2:
+            tensor = tensor.unsqueeze(-1)
+        if tensor.ndim == 3:
+            tensor = tensor.unsqueeze(0)
+        if tensor.shape[1] in (1, 3, 4) and tensor.shape[-1] not in (1, 3, 4):
+            tensor = tensor.movedim(1, -1)
+        if tensor.shape[-1] not in (1, 2, 3, 4) or min(tensor.shape[1:3]) == 0:
+            raise ValueError("Expected grayscale, RGB or RGBA images with nonzero dimensions.")
+        if len(tensor):
+            yield tensor
+
+
+def _fit_input(frame, height, width, fit):
+    """Fit a float input to the selected canvas without an 8-bit round trip."""
+    from torch.nn.functional import interpolate
+
+    h, w = frame.shape[:2]
+    if (h, w) == (height, width):
+        return frame
+    if fit == "center crop":
+        # Crop first so even extreme aspect ratios need only a canvas-sized resize.
+        crop_h = max(1, min(h, round(w * height / width)))
+        crop_w = max(1, min(w, round(h * width / height)))
+        top, left = (h - crop_h) // 2, (w - crop_w) // 2
+        frame = frame[top:top + crop_h, left:left + crop_w]
+    else:
+        scale = min(height / h, width / w)
+        height, width = max(1, round(h * scale)), max(1, round(w * scale))
+    resized = interpolate(frame.movedim(-1, 0).unsqueeze(0), size=(height, width),
+                          mode="bilinear", align_corners=False, antialias=True)
+    return resized[0].movedim(0, -1)
+
+
+def append_input_images(selected, image, fit):
+    """Keep selected images and their indexes intact, followed by all original inputs."""
+    import torch
+
+    batches = list(input_batches(image))
+    if not batches:
+        raise ValueError("The connected image batch is empty.")
+    if selected is not None:
+        batches.insert(0, selected)
+    if len(batches) == 1 and batches[0].shape[-1] in (3, 4):
+        return batches[0]
+
+    height, width = batches[0].shape[1:3]
+    channels = 4 if any(b.shape[-1] in (2, 4) for b in batches) else 3
+    output = torch.zeros((sum(len(b) for b in batches), height, width, channels), dtype=torch.float32)
+    if channels == 4:
+        output[..., 3] = 1  # Match ComfyUI's opaque alpha for RGB images in RGBA batches.
+    index = 0
+    for batch in batches:
+        for frame in batch:
+            frame = _fit_input(frame.detach().to(device="cpu", dtype=torch.float32), height, width, fit)
+            h, w, c = frame.shape
+            top, left = (height - h) // 2, (width - w) // 2
+            region = output[index, top:top + h, left:left + w]
+            if c <= 2:  # Grayscale, optionally with alpha.
+                region[..., :3] = frame[..., :1]
+                if c == 2:
+                    region[..., 3] = frame[..., 1]
+            else:
+                region[..., :c] = frame
+            index += 1
+    return output
+
+
 def _batch(selected, megapixels, fit):
     import numpy as np
     import torch

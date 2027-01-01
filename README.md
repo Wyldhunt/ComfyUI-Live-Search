@@ -35,8 +35,12 @@ Restart ComfyUI and refresh the browser after installation or updates.
 
 ## First run with local Ollama
 
+For a direct reply, connect **Live Search API Loader → Live Search Chat → Preview Any**. Choose **Ollama (Local)** and a text model, enter a prompt and run. See [Live Search Chat](#live-search-chat) for image batches and system messages.
+
+For research with optional web search, use the agent workflow below.
+
 1. Start Ollama with a chat model installed. Add **Live Search API Loader**, **Live Search Settings**, and **Live Search Agent** to the graph.
-2. In **API Loader**, select **Ollama (Local)**. Leave `base_url` and `api_key` blank for a standard local setup. Pick an installed `t2t_model`.
+2. New **API Loader** nodes start on **Ollama (Local)**. Leave `base_url` and `api_key` blank for a standard local setup. Pick an installed `t2t_model`.
 3. In **Settings**, select **T2T**, **English** and **Web Search OFF**. Connect the loader’s `model_config` and the settings node’s `search_settings` to the matching agent inputs.
 4. Enter a question in the agent’s `prompt`, connect `answer` to **Preview Any** and run. An answer here confirms the model connection independently of the search service.
 5. Switch **web search on** to try direct DuckDuckGo. Connect `source_urls` and `optimized_prompt` to two more preview nodes to inspect the sources and search query.
@@ -60,7 +64,7 @@ SerpApi searches may use account credits. The selected model provider also recei
 
 ### Content controls
 
-`serp_safe` guides search wording, selected images, descriptions and answers in every mode. All levels prohibit searches for illegal material or assistance with illegal acts. Lawful research about sensitive subjects remains possible.
+In **Live Search Agent**, `serp_safe` guides search wording, selected images, descriptions and answers in every mode. All levels prohibit searches for illegal material or assistance with illegal acts. Lawful research about sensitive subjects remains possible.
 
 | Setting | Model instruction |
 |---|---|
@@ -90,14 +94,24 @@ In a two-image test, the vision model chose the second image and wrote *brightly
 Select **SerpApi (DuckDuckGo Images)**, set `ti2t_model` to a vision model and connect the agent’s fourth output, `image`, to **Preview Image**. Try *Show up to two distinct, clear photographs of rainbow eucalyptus bark and explain why they match.* Set `image_candidates` to 5 and `max_output_images` to 2. The model may return zero, one or two photos.
 
 - **T2T** works without a reference photo. The text model can write the search query. The vision model evaluates the downloaded images and writes the answer.
-- **TI2T** adds the input photo and Google Lens matches to the research. User inputs guide selection and stay out of the returned batch.
+- **TI2T** adds the input photo and Google Lens matches to the research.
+- Turn on `pass_through_images` in **Live Search Settings** to append all input images after the ranked search results. For example, two selections and three inputs produce a five-image batch. The inputs keep their order and use `image_fit` to match the selected images. Only the search results count toward `max_output_images` and receive URLs, descriptions and metadata.
+- If there are no selected images, the toggle passes through the original input batch at its original size. This also works with text searches and with web search off. Blocked responses still suppress all images.
 - The node tries original files first, then thumbnails, and skips unreadable or duplicate images. Up to three spare results from the same response can replace failed downloads. This does not trigger another SerpApi query.
 - Downloads are limited to 8 MiB and 16 million pixels per file. The node accepts JPEG, PNG, WebP and GIF, taking the first frame. The model sees previews up to 640 pixels on the long edge. Output resolution is independent of model context.
 - The first **selected** photo sets the batch aspect ratio. The agent scales it to `image_megapixels` like ComfyUI’s **Scale Image to Total Pixels** (1 MP = 1,048,576 pixels). Later photos use the same dimensions. Use `pad` to preserve the entire photo or `center crop` to fill the frame. The model describes the full photo before cropping. Scaling up a thumbnail cannot restore detail.
-- The model gets numbered candidates, available excerpts and the original question. It chooses a ranked subset. The node accepts only valid candidate IDs. If none qualify, only the image branch is skipped. Text and available sources remain accessible.
+- The model gets numbered candidates, available excerpts and the original question. It chooses a ranked subset. The node accepts only valid candidate IDs. If the batch is empty, only the image branch is skipped. Text and available sources remain accessible.
 - The last links in `source_urls` are the selected image files in batch order, one per image. A thumbnail fallback uses the thumbnail URL. Original hosting pages may have their own terms for reuse.
 
 ## Node reference
+
+### Live Search Chat
+
+Connect the API Loader’s `model_config` to **💬 Live Search Chat**. Enter a `prompt` and optionally a `system_message`. Both accept multiline text or linked strings. Connect the single `reply` output to **Preview Any** or another node that accepts text.
+
+- Text uses the loader’s `t2t_model`. Connecting an `image` switches to `ti2t_model` and sends the whole batch in order with the prompt. Some vision models miss images in a batch, so check the model with a simple pair of photos first.
+- The configured provider receives the messages and any images. A blank system message is omitted. Chat makes one generation request per execution, with no search, Lens upload, research instructions or agent content review. Live Search Settings applies only to the agent.
+- Each run is a single turn. Include any earlier conversation you need in the prompt. ComfyUI can reuse unchanged replies. Change the prompt or loader seed for a fresh run. Provider failures stop the node so downstream nodes only receive replies.
 
 ### Live Search API Loader
 
@@ -118,8 +132,11 @@ These settings apply only to native Ollama calls. Expand advanced controls if yo
 | `vision_reasoning_effort` | `inherit` uses the setting above. Override for all vision-slot calls, including the final T2T image selection. |
 | `num_ctx` | Context tokens per call. 0 preserves your configured window. Large values may require additional memory. |
 | `keep_alive` | Model residency between calls. `default` keeps the server setting, `0s` unloads after each call and `-1` keeps the model loaded. |
-| `top_k`, `top_p`, `min_p`, `repeat_penalty`, `repeat_last_n` | Optional sampling overrides. −1 keeps each existing model setting. |
-| `presence_penalty`, `frequency_penalty` | Optional penalties from −2 to 2. The default −3 leaves the corresponding option unset. |
+| `top_k`, `top_p`, `min_p` | Start at 40, 0.9 and 0 respectively. |
+| `repeat_penalty`, `repeat_last_n` | Start at 1.0 and 64 tokens. A penalty of 1.0 is neutral. |
+| `presence_penalty`, `frequency_penalty` | Both start at 0. Valid adjustments range from −2 to 2. |
+
+These are general [Ollama sampling defaults](https://docs.ollama.com/modelfile#valid-parameters-and-values). The loader sends the displayed values to Ollama, overriding any corresponding Modelfile settings. Changing providers keeps your edits. Opening older workflows replaces the former −1 and −3 placeholders with the values above while keeping valid negative penalties. In API prompts, omit an option to inherit it from the model. Old API placeholders still work as omissions.
 
 To share a seed across nodes or set one outside a subgraph, connect ComfyUI’s built-in **Seed** to the loader’s `seed` input. When linked, set the control on the source node. For exact values in browser workflows, stay at or below 9,007,199,254,740,991 to avoid JavaScript rounding. Saved browser workflows using the former −1 setting migrate to 0 with Randomize. For API prompts, omit the seed to keep Ollama's default or supply an in-range integer.
 
@@ -134,7 +151,8 @@ The menus read named efforts from `/api/show` when available. Some thinking mode
 | `search_backend` | Selects the backend for text queries. Defaults to direct DuckDuckGo. |
 | `num_results` | Limits Lens matches and web page excerpts per search to 1–10. |
 | `image_candidates` | Number of image previews to evaluate, up to 12. The default 0 follows `num_results`. More images use more context. |
-| `max_output_images` | Upper limit of 1–10 selected images, default 3. No minimum selection. |
+| `max_output_images` | Upper limit of 1–10 selected search images, default 3. No minimum selection. |
+| `pass_through_images` | Off by default. Append all connected images to the batch after the search results. |
 | `image_megapixels`, `image_fit` | Target 0.01–4 MP per image, default 1. Use 0 for legacy sizing with a 1,024-pixel edge limit and black padding. Extreme shapes requiring over 8,192 pixels on one edge are skipped. |
 | `output_language` | English or Chinese for the answer. |
 | `optimize_query` | Generates English search terms. In T2T, switching this off sends the original prompt. Online TI2T always writes a query after Lens. |
@@ -165,7 +183,7 @@ Connect `model_config` and `search_settings`. Supply a `prompt` and optionally a
 | `answer` | The prompt asks the model to separate what it sees from cited web findings. It may add background facts only when very confident and should mark them as unverified by this search. |
 | `source_urls` | One link per line. Web citations come first, followed by selected direct image URLs in batch order. |
 | `optimized_prompt` | The actual text query, or a direct-response status with web search off. |
-| `image` | One ComfyUI IMAGE batch with DuckDuckGo Images. Other backends and web-off runs skip this output. |
+| `image` | One ComfyUI IMAGE batch of selected search images followed by any enabled input images. Skipped when empty. |
 | `image_descriptions` | Numbered text descriptions in the answer language, one per selected image in batch order. Empty when no images were selected. |
 | `image_metadata_json` | JSON string containing an array in batch order, or `[]`. Each record has a zero-based `batch_index`, one-based `candidate_id`, `description`, `title`, `page_url`, `image_url`, `original_url`, `thumbnail_url`, `used_thumbnail`, oriented download dimensions (`source_width`, `source_height`), output `width`, `height` and `fit`. |
 
